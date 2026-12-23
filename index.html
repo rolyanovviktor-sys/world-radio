@@ -1,0 +1,115 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>World Radio — Radio Lübeck Test</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      width: 100%;
+      min-height: 100vh;
+      background: #0e1318;
+      color: #f2f5f8;
+      font-family: sans-serif;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      align-items: center;
+      gap: 32px;
+      padding: 24px;
+    }
+    h1 {
+      margin: 0;
+      font-size: clamp(30px, 5vw, 64px);
+      font-weight: 700;
+    }
+    .url {
+      font-size: 28px;
+      color: #9fb0c2;
+      word-break: break-all;
+      text-align: center;
+    }
+    .controls {
+      display: flex;
+      gap: 16px;
+      flex-wrap: wrap;
+      justify-content: center;
+    }
+    button {
+      min-width: min(320px, 38vw);
+      min-height: 120px;
+      font-size: clamp(20px, 4vw, 40px);
+      font-weight: 600;
+      border: none;
+      border-radius: 20px;
+      cursor: pointer;
+    }
+    #btnPlay {
+      background: #22c55e;
+      color: #07140b;
+    }
+    #btnStop {
+      background: #ef4444;
+      color: #ffffff;
+    }
+    #status {
+      font-size: 36px;
+      color: #cbd5e1;
+      text-align: center;
+    }
+  </style>
+</head>
+<body>
+  <h1>Radio Lübeck</h1>
+  <div class="url">https://s35.derstream.net/radioluebeck-192.mp3</div>
+  <div class="controls">
+    <button id="btnPlay" type="button">Включить</button>
+    <button id="btnStop" type="button">Стоп</button>
+  </div>
+  <div id="status">Ожидание нажатия «Включить»</div>
+  <audio id="radioPlayer" preload="none"></audio>
+  <details><summary>Диагностика браузера</summary><pre id="diag" style="white-space:pre-wrap;overflow-wrap:anywhere;max-width:85vw"></pre></details>
+
+  <script>
+    var audio = document.getElementById('radioPlayer');
+    var statusEl = document.getElementById('status');
+    var diag = document.getElementById('diag');
+    var url = 'https://s35.derstream.net/radioluebeck-192.mp3';
+    var active = false, generation = 0, timer;
+    function status(message) { statusEl.textContent = message; }
+    function clearTimer() { clearTimeout(timer); }
+    function stop() {
+      active = false; generation++; clearTimer();
+      audio.pause(); audio.removeAttribute('src'); audio.load();
+      status('Остановлено');
+    }
+    function fail(message) { stop(); status(message); }
+    function watchdog() {
+      clearTimer(); timer = setTimeout(function () {
+        if (active) fail('Нет воспроизведения 25 секунд. Нажмите Включить повторно.');
+      }, 25000);
+    }
+    document.getElementById('btnPlay').onclick = function () {
+      stop(); active = true; var token = generation;
+      status('Подключение...'); audio.src = url; watchdog();
+      try {
+        var result = audio.play();
+        if (result && result.catch) result.catch(function (err) {
+          if (active && token === generation) fail('Ошибка запуска: ' + err.name + ': ' + err.message);
+        });
+      } catch (err) { if (active) fail('Ошибка запуска: ' + err.message); }
+    };
+    document.getElementById('btnStop').onclick = stop;
+    audio.addEventListener('playing', function () { if (active) { clearTimer(); status('Играет: Radio Lübeck — проверьте звук'); } });
+    ['waiting', 'stalled'].forEach(function (event) {
+      audio.addEventListener(event, function () { if (active) { status('Ожидание потока: ' + event); watchdog(); } });
+    });
+    audio.addEventListener('error', function () { if (active && audio.error) fail('Ошибка аудио: ' + audio.error.code); });
+    setInterval(function () {
+      diag.textContent = navigator.userAgent + '\nViewport: ' + innerWidth + ' × ' + innerHeight + '\nMP3: ' + (audio.canPlayType('audio/mpeg') || 'не заявлен') + '\nreadyState: ' + audio.readyState + ' / networkState: ' + audio.networkState + '\ncurrentTime: ' + audio.currentTime.toFixed(1) + ' s / paused: ' + audio.paused;
+    }, 1000);
+  </script>
+</body>
+</html>
