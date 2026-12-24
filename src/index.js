@@ -402,7 +402,7 @@ export function isBlockedOrPrivateHost(hostname) {
   }
 
   // Reject ambiguous leading-zero octets or shorthand IPv4 addresses (e.g. 0177.0.0.1, 127.1)
-  if (/^(?:0\d+|[1-9]\d*)\.(?:0\d+|[1-9]\d*)(?:\.(?:0\d+|[1-9]\d*)){0,2}$/.test(h)) {
+  if (/^\d+(?:\.\d+){1,2}$/.test(h)) {
     return true;
   }
   const hasLeadingZeroOctet = h
