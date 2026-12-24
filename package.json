@@ -1,0 +1,16 @@
+{
+  "name": "world-radio-mcp",
+  "version": "0.3.0",
+  "private": true,
+  "license": "MIT",
+  "description": "Hardened Cloudflare Workers Streamable HTTP MCP server for World Radio catalog and playback state reporting",
+  "scripts": {
+    "test": "vitest run",
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy"
+  },
+  "devDependencies": {
+    "vitest": "^2.1.8",
+    "wrangler": "^3.99.0"
+  }
+}
