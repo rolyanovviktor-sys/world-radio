@@ -11,3 +11,7 @@ UPSTREAM_TIMEOUT_MS = "8000"
 # Optional comma-separated list of allowed Origin headers when Origin header is present;
 # when empty/unset, cross-origin browser requests with Origin are blocked unless listed.
 ALLOWED_ORIGINS = ""
+
+[[kv_namespaces]]
+binding = "OAUTH_KV"
+id = "ff3ccfd9670f45ad807edd51e99819ce"
