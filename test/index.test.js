@@ -399,6 +399,9 @@ describe("World Radio MCP comprehensive unit, integration, and security suite", 
     expect(isBlockedOrPrivateHost("127.1")).toBe(true);
     expect(isBlockedOrPrivateHost("0177.0.0.1")).toBe(true);
     expect(isBlockedOrPrivateHost("10.0.1")).toBe(true);
+    expect(isBlockedOrPrivateHost("8.8.8.8")).toBe(false);
+    expect(isBlockedOrPrivateHost("1.1.1.1")).toBe(false);
+    expect(isBlockedOrPrivateHost("10.0.0.1")).toBe(true);
   });
 
   it("rejects zero-width and control characters in streamUrl (regression)", () => {
