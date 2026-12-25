@@ -266,6 +266,19 @@ function isAcceptHeaderValid(request) {
   );
 }
 
+function abortable(promise, signal) {
+  if (!signal) return promise;
+  if (signal.aborted) return Promise.reject(signal.reason);
+  return new Promise((resolve, reject) => {
+    const abort = () => reject(signal.reason);
+    signal.addEventListener("abort", abort, { once: true });
+    Promise.resolve(promise).then(
+      value => { signal.removeEventListener("abort", abort); resolve(value); },
+      error => { signal.removeEventListener("abort", abort); reject(error); }
+    );
+  });
+}
+
 export async function readBodyWithLimit(request, maxBytes = MAX_BODY_BYTES, timeoutMs = UPSTREAM_TIMEOUT_MS) {
   const clHeader = request.headers.get("content-length");
   if (clHeader !== null) {
@@ -290,24 +303,17 @@ export async function readBodyWithLimit(request, maxBytes = MAX_BODY_BYTES, time
   const chunks = [];
   let totalBytes = 0;
   const decoder = new TextDecoder("utf-8");
-  const deadline = Date.now() + timeoutMs;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(new Error(`Request body read timed out after ${timeoutMs}ms`)), timeoutMs);
 
   try {
     while (true) {
-      if (Date.now() > deadline) {
-        try {
-          await reader.cancel();
-        } catch {
-          // ignore
-        }
-        throw new Error(`Request body read timed out after ${timeoutMs}ms`);
-      }
-      const { done, value } = await reader.read();
+      const { done, value } = await abortable(reader.read(), controller.signal);
       if (done) break;
       totalBytes += value.byteLength;
       if (totalBytes > maxBytes) {
         try {
-          await reader.cancel();
+          void reader.cancel().catch(() => {});
         } catch {
           // ignore
         }
@@ -318,6 +324,8 @@ export async function readBodyWithLimit(request, maxBytes = MAX_BODY_BYTES, time
     chunks.push(decoder.decode());
     return chunks.join("");
   } finally {
+    clearTimeout(timer);
+    if (controller.signal.aborted) void reader.cancel().catch(() => {});
     try {
       reader.releaseLock();
     } catch {
@@ -625,12 +633,12 @@ async function readResponseTextWithLimitAndSignal(resp, maxBytes, signal) {
       if (signal && signal.aborted) {
         throw signal.reason || new Error("Upstream request aborted");
       }
-      const { done, value } = await reader.read();
+      const { done, value } = await abortable(reader.read(), signal);
       if (done) break;
       totalBytes += value.byteLength;
       if (totalBytes > maxBytes) {
         try {
-          await reader.cancel();
+          void reader.cancel().catch(() => {});
         } catch {
           // ignore
         }
@@ -641,6 +649,7 @@ async function readResponseTextWithLimitAndSignal(resp, maxBytes, signal) {
     chunks.push(decoder.decode());
     return chunks.join("");
   } finally {
+    if (signal?.aborted) void reader.cancel().catch(() => {});
     try {
       reader.releaseLock();
     } catch {
@@ -666,11 +675,11 @@ async function fetchAllowlistedWithRedirects(
     let currentUrl = validateAllowlistedRadioBrowserUrl(initialUrl);
     for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
       currentUrl = validateAllowlistedRadioBrowserUrl(currentUrl);
-      const resp = await fetchFn(currentUrl, {
+      const resp = await abortable(fetchFn(currentUrl, {
         ...options,
         redirect: "manual",
         signal: controller.signal
-      });
+      }), controller.signal);
 
       if (resp.status >= 300 && resp.status < 400) {
         const loc = resp.headers && typeof resp.headers.get === "function" ? resp.headers.get("location") : null;
