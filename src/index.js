@@ -156,7 +156,7 @@ function corsHeaders() {
   return {
     "Access-Control-Allow-Origin": "*",
     "Access-Control-Allow-Methods": "POST, OPTIONS",
-    "Access-Control-Allow-Headers": "Content-Type, Accept, MCP-Protocol-Version"
+    "Access-Control-Allow-Headers": "Content-Type, Accept, MCP-Protocol-Version, Authorization"
   };
 }
 
@@ -190,7 +190,8 @@ function jsonRpcError(id, code, message, status = 200, data = undefined) {
       status,
       headers: {
         "Content-Type": "application/json; charset=utf-8",
-        ...corsHeaders()
+        ...corsHeaders(),
+        ...(status === 401 ? {"WWW-Authenticate": "Bearer"} : {})
       }
     }
   );
@@ -886,6 +887,10 @@ export async function handleMcpRequest(request, fetchFn = fetch, timeoutMs = UPS
     );
   }
 
+  if (request.method === "OPTIONS") {
+    return new Response(null, { status: 204, headers: corsHeaders() });
+  }
+
   if (!isRequestAuthorized(request, env)) {
     return jsonRpcError(
       null,
@@ -915,10 +920,6 @@ export async function handleMcpRequest(request, fetchFn = fetch, timeoutMs = UPS
         }
       }
     );
-  }
-
-  if (request.method === "OPTIONS") {
-    return new Response(null, { status: 204, headers: corsHeaders() });
   }
 
   if (url.pathname === "/health") {
