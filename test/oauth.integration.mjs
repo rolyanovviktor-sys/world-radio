@@ -69,6 +69,24 @@ test('DCR rejects untrusted callback and accepts ChatGPT callback',async()=>{
   assert.equal((await register('https://untrusted.example/callback')).status,400);
   const res=await register();assert.equal(res.status,201);assert.ok((await res.json()).client_id);
 });
+test('OAuth diagnostics distinguish missing client, unknown client and unmatched redirect without reflecting inputs',async()=>{
+  const missing=await request('/authorize');
+  assert.equal(missing.status,400);
+  assert.match(await missing.text(),/AUTH-GET-CLIENT-MISSING/);
+  const invalid='unknown-client-'+randomBytes(12).toString('hex');
+  const unknown=await request(authorizeURL(invalid,verifier()));
+  assert.equal(unknown.status,400);
+  const unknownBody=await unknown.text();
+  assert.match(unknownBody,/AUTH-GET-CLIENT-UNKNOWN/);
+  assert.ok(!unknownBody.includes(invalid));
+  const {client_id:c}=await (await register()).json();
+  const mismatched='https://untrusted.example/callback';
+  const wrong=await request(authorizeURL(c,verifier(),'S256',mismatched));
+  assert.equal(wrong.status,400);
+  const wrongBody=await wrong.text();
+  assert.match(wrongBody,/AUTH-GET-REDIRECT/);
+  assert.ok(!wrongBody.includes(mismatched));
+});
 test('authorization rejects plain PKCE, wrong resource and wrong redirect',async()=>{
   const {client_id:c}=await (await register()).json();const v=verifier();
   for(const path of [authorizeURL(c,v,'plain'),authorizeURL(c,v,'S256','https://untrusted.example/callback'),authorizeURL(c,v,'S256',callback,'https://different.example/mcp')]){
@@ -81,6 +99,23 @@ test('consent needs correct owner secret and browser-bound transaction',async()=
   assert.equal((await approve(await consentPage(c,verifier()),'incorrect')).status,401);
   const res=await approve(await consentPage(c,verifier()),secret,'');
   assert.equal(res.status,400);
+  assert.match(await res.text(),/AUTH-POST-COOKIE-MISSING/);
+});
+test('OAuth diagnostics distinguish mismatched cookie from consumed transaction without reflecting secrets',async()=>{
+  const {client_id:c}=await (await register()).json();
+  const page=await consentPage(c,verifier());
+  const wrong=await approve(page,secret,page.cookie.replace(/=.*/, '=invalid-binding'));
+  assert.equal(wrong.status,400);
+  const wrongBody=await wrong.text();
+  assert.match(wrongBody,/AUTH-POST-COOKIE-MISMATCH/);
+  assert.ok(!wrongBody.includes('invalid-binding'));
+  assert.equal((await approve(page)).status,302);
+  const replay=await approve(page);
+  assert.equal(replay.status,400);
+  const replayBody=await replay.text();
+  assert.match(replayBody,/AUTH-POST-TRANSACTION/);
+  assert.ok(!replayBody.includes(page.handle));
+  assert.ok(!replayBody.includes(secret));
 });
 test('consent page preserves same-origin form Origin without exposing the OAuth query in Referer',async()=>{
   const {client_id:c}=await (await register()).json();
