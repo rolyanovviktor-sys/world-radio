@@ -1,0 +1,104 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createHash, randomBytes } from 'node:crypto';
+
+const base = process.env.TEST_MCP_BASE || 'http://127.0.0.1:8787';
+const resource = base + '/mcp';
+const secret = 'ci-only-owner-secret-0123456789-abcdef';
+const callback = 'https://chatgpt.com/connector_platform_oauth_redirect';
+const scope = 'mcp:read';
+const request = (path, opts = {}) => fetch(base + path, { redirect: 'manual', ...opts });
+const rpc = (token, method = 'ping', params) => request('/mcp', {
+  method: 'POST',
+  headers: {'Content-Type':'application/json', Accept:'application/json, text/event-stream', ...(token ? {Authorization:'Bearer '+token}: {})},
+  body: JSON.stringify({jsonrpc:'2.0', id:1, method, ...(params ? {params}: {})})
+});
+async function register(redirect = callback) {
+  return request('/oauth/register', {method:'POST', headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({client_name:'World Radio CI', redirect_uris:[redirect], token_endpoint_auth_method:'none', grant_types:['authorization_code','refresh_token'], response_types:['code']})});
+}
+const verifier = () => randomBytes(32).toString('base64url');
+function authorizeURL(client, v, method = 'S256', redirect = callback, target = resource) {
+  return '/authorize?' + new URLSearchParams({response_type:'code',client_id:client,redirect_uri:redirect,
+    scope,state:'ci-state',resource:target,code_challenge:createHash('sha256').update(v).digest('base64url'),code_challenge_method:method});
+}
+async function consentPage(client, v) {
+  const page = await request(authorizeURL(client,v));
+  assert.equal(page.status,200);
+  const html = await page.text();
+  const handle = html.match(/name="handle" value="([^"]+)"/)?.[1];
+  assert.ok(handle,'consent transaction missing');
+  const cookie = page.headers.getSetCookie().map(s=>s.split(';')[0]).join('; ');
+  assert.ok(cookie,'browser-bound cookie missing');
+  return {handle,cookie};
+}
+async function approve(page, password = secret, cookie = page.cookie) {
+  return request('/authorize',{method:'POST',headers:{Origin:base,Cookie:cookie,'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams({handle:page.handle,decision:'approve',password})});
+}
+async function code(client,v) {
+  const page = await consentPage(client,v);
+  const res = await approve(page);
+  assert.equal(res.status,302);
+  const loc = new URL(res.headers.get('location'));
+  assert.equal(loc.origin+loc.pathname,callback);
+  assert.equal(loc.searchParams.get('state'),'ci-state');
+  assert.ok(loc.searchParams.get('code'));
+  return loc.searchParams.get('code');
+}
+function exchange(client, c, v, target = resource) {
+  return request('/oauth/token',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams({grant_type:'authorization_code',client_id:client,code:c,code_verifier:v,redirect_uri:callback,resource:target})});
+}
+test('OAuth discovery advertises exact MCP resource and S256',async()=>{
+  const denied=await rpc();
+  assert.equal(denied.status,401);
+  assert.match(denied.headers.get('www-authenticate')||'',/resource_metadata=/);
+  const meta=await request('/.well-known/oauth-protected-resource/mcp');
+  assert.equal(meta.status,200);
+  const m=await meta.json();assert.equal(m.resource,resource);
+  assert.deepEqual(m.authorization_servers,[base]);
+  const as=await request('/.well-known/oauth-authorization-server');
+  assert.equal(as.status,200);
+  const a=await as.json();assert.ok(a.code_challenge_methods_supported.includes('S256'));assert.ok(!a.code_challenge_methods_supported.includes('plain'));
+  assert.equal(a.registration_endpoint,base+'/oauth/register');
+});
+test('static password and arbitrary Bearer cannot access protected MCP',async()=>{
+  assert.equal((await rpc(secret)).status,401);
+  assert.equal((await rpc('not-a-token')).status,401);
+});
+test('DCR rejects untrusted callback and accepts ChatGPT callback',async()=>{
+  assert.equal((await register('https://untrusted.example/callback')).status,400);
+  const res=await register();assert.equal(res.status,201);assert.ok((await res.json()).client_id);
+});
+test('authorization rejects plain PKCE, wrong resource and wrong redirect',async()=>{
+  const {client_id:c}=await (await register()).json();const v=verifier();
+  for(const path of [authorizeURL(c,v,'plain'),authorizeURL(c,v,'S256','https://untrusted.example/callback'),authorizeURL(c,v,'S256',callback,'https://different.example/mcp')]){
+    const res=await request(path);assert.ok(res.status===400||res.status===302);
+    if(res.status===302){const loc=new URL(res.headers.get('location'));assert.equal(loc.origin+loc.pathname,callback);assert.ok(loc.searchParams.get('error'));assert.equal(loc.searchParams.get('code'),null);}
+  }
+});
+test('consent needs correct owner secret and browser-bound transaction',async()=>{
+  const {client_id:c}=await (await register()).json();
+  assert.equal((await approve(await consentPage(c,verifier()),'incorrect')).status,401);
+  const res=await approve(await consentPage(c,verifier()),secret,'');
+  assert.equal(res.status,400);
+});
+test('real authorization code + S256 exchange, authorized tools, replay rejection and refresh',async()=>{
+  const {client_id:c}=await (await register()).json();
+  const v=verifier(), authCode=await code(c,v);
+  const tokenRes=await exchange(c,authCode,v);
+  assert.equal(tokenRes.status,200);
+  const token=await tokenRes.json();assert.ok(token.access_token);assert.ok(token.refresh_token);
+  const ping=await rpc(token.access_token);assert.equal(ping.status,200);assert.deepEqual((await ping.json()).result,{});
+  const list=await rpc(token.access_token,'tools/list');assert.equal(list.status,200);
+  assert.equal((await list.json()).result.tools.length,5);
+  const status=await rpc(token.access_token,'tools/call',{name:'radio_status',arguments:{}});
+  assert.equal((await status.json()).result.structuredContent.nativePlaybackConfirmed,false);
+  const refresh=await request('/oauth/token',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams({grant_type:'refresh_token',client_id:c,refresh_token:token.refresh_token,resource})});
+  assert.equal(refresh.status,200);assert.equal((await rpc((await refresh.json()).access_token)).status,200);
+  assert.equal((await exchange(c,authCode,v)).status,400);
+});
+test('authorization code cannot be exchanged with wrong verifier or resource',async()=>{
+  const {client_id:c}=await (await register()).json();
+  const v=verifier();assert.equal((await exchange(c,await code(c,v),verifier())).status,400);
+  assert.equal((await exchange(c,await code(c,v),v,'https://different.example/mcp')).status,400);
+});
