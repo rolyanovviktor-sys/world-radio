@@ -1,0 +1,16 @@
+name: World Radio live OAuth smoke
+on:
+  push:
+    branches:
+      - test/live-worker-smoke
+permissions:
+  contents: read
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: node --test test/live-smoke.mjs
