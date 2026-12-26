@@ -14,5 +14,8 @@
     "vitest": "^2.1.8",
     "wrangler": "4.177.0"
   },
-  "type": "module"
+  "type": "module",
+  "dependencies": {
+    "@cloudflare/workers-oauth-provider": "1.2.4"
+  }
 }

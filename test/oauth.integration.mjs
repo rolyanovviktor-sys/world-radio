@@ -93,9 +93,9 @@ test('real authorization code + S256 exchange, authorized tools, replay rejectio
   assert.equal((await list.json()).result.tools.length,5);
   const status=await rpc(token.access_token,'tools/call',{name:'radio_status',arguments:{}});
   assert.equal((await status.json()).result.structuredContent.nativePlaybackConfirmed,false);
-  assert.equal((await exchange(c,authCode,v)).status,400);
   const refresh=await request('/oauth/token',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams({grant_type:'refresh_token',client_id:c,refresh_token:token.refresh_token,resource})});
   assert.equal(refresh.status,200);assert.equal((await rpc((await refresh.json()).access_token)).status,200);
+  assert.equal((await exchange(c,authCode,v)).status,400);
 });
 test('authorization code cannot be exchanged with wrong verifier or resource',async()=>{
   const {client_id:c}=await (await register()).json();
