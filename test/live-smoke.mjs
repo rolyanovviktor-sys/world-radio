@@ -4,6 +4,11 @@ const base='https://world-radio-mcp.rolyanov-viktor.workers.dev';
 const request=(path,options={})=>fetch(base+path,{...options,redirect:'manual',signal:AbortSignal.timeout(15000)});
 async function json(path) {
   const res=await request(path);
+  if(res.status!==200) {
+    const body=await res.text();
+    const reason=body.includes('Service unavailable: OAuth configuration incomplete')?'Worker OAuth configuration incomplete (missing OAUTH_KV binding or owner key shorter than 32 characters)':body.includes('Invalid OAuth resource configuration')?'Worker OAuth resource configuration invalid':'Unknown response body; omitted for safety';
+    console.log(path+' HTTP '+res.status+' — '+reason);
+  }
   assert.equal(res.status,200,path);
   return res.json();
 }
