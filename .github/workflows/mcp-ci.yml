@@ -15,6 +15,8 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
@@ -22,3 +24,13 @@ jobs:
       - run: npm test
       - run: npm run test:node
       - run: npx wrangler deploy --dry-run --outdir /tmp/world-radio-build
+      - name: Local Worker OAuth integration
+        run: |
+          npx wrangler dev --local --ip 127.0.0.1 --port 8787 --var MCP_AUTH_TOKEN:ci-only-owner-secret-0123456789-abcdef --persist-to /tmp/world-radio-ci-kv > /tmp/worker.log 2>&1 &
+          worker=$!
+          trap 'kill "$worker" 2>/dev/null || true; cat /tmp/worker.log' EXIT
+          for i in $(seq 1 60); do
+            if curl -sS -o /dev/null http://127.0.0.1:8787/health; then break; fi
+            sleep 1
+          done
+          node --test test/oauth.integration.mjs
