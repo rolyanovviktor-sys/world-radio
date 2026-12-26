@@ -1,0 +1,24 @@
+name: World Radio MCP CI
+on:
+  push:
+    branches:
+      - fix/mcp-transport
+  pull_request:
+    branches:
+      - develop/world-radio-mcp
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: npm install --no-audit --no-fund
+      - run: npm test
+      - run: npm run test:node
+      - run: npx wrangler deploy --dry-run --outdir /tmp/world-radio-build
