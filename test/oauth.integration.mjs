@@ -30,7 +30,7 @@ async function consentPage(client, v) {
   assert.ok(handle,'consent transaction missing');
   const cookie = page.headers.getSetCookie().map(s=>s.split(';')[0]).join('; ');
   assert.ok(cookie,'browser-bound cookie missing');
-  return {handle,cookie};
+  return {handle,cookie,referrerPolicy:page.headers.get('referrer-policy')};
 }
 async function approve(page, password = secret, cookie = page.cookie) {
   return request('/authorize',{method:'POST',headers:{Origin:base,Cookie:cookie,'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams({handle:page.handle,decision:'approve',password})});
@@ -81,6 +81,21 @@ test('consent needs correct owner secret and browser-bound transaction',async()=
   assert.equal((await approve(await consentPage(c,verifier()),'incorrect')).status,401);
   const res=await approve(await consentPage(c,verifier()),secret,'');
   assert.equal(res.status,400);
+});
+test('consent page preserves same-origin form Origin without exposing the OAuth query in Referer',async()=>{
+  const {client_id:c}=await (await register()).json();
+  const page=await consentPage(c,verifier());
+  assert.equal(page.referrerPolicy,'strict-origin');
+});
+test('consent POST still rejects null, missing and cross-origin Origin even with a valid transaction',async()=>{
+  const {client_id:c}=await (await register()).json();
+  const page=await consentPage(c,verifier());
+  for(const origin of ['null',undefined,'https://untrusted.example']){
+    const res=await request('/authorize',{method:'POST',headers:{...(origin===undefined?{}:{Origin:origin}),Cookie:page.cookie,'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams({handle:page.handle,decision:'approve',password:secret})});
+    assert.equal(res.status,403);
+    assert.equal(await res.text(),'Forbidden origin');
+  }
+  assert.equal((await approve(page)).status,302);
 });
 test('real authorization code + S256 exchange, authorized tools, replay rejection and refresh',async()=>{
   const {client_id:c}=await (await register()).json();
