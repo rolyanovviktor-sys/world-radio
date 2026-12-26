@@ -47,6 +47,8 @@ async function authorize(request, env) {
       const tx = await oauth.beginConsent(auth);
       tx.headers.set('Content-Type','text/html; charset=utf-8');
       for(const [k,v] of Object.entries(noStore)) tx.headers.set(k,v);
+      // HTML form POSTs under no-referrer send Origin: null; keep only the origin, not the OAuth query.
+      tx.headers.set('Referrer-Policy','strict-origin');
       tx.headers.set('Content-Security-Policy',"default-src 'none'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'");
       tx.headers.set('X-Content-Type-Options','nosniff');
       return new Response(consentHTML(details,tx.handle),{headers:tx.headers});
