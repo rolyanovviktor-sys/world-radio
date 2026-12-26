@@ -34,6 +34,29 @@ function consentHTML(details, handle) {
   return `<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>World Radio — Авторизация</title><h1>Разрешить доступ к World Radio?</h1><p>Клиент: <strong>${escapeHtml(details.clientName)}</strong> (имя заявлено клиентом).<p>Адрес возврата: <strong>${escapeHtml(details.redirectHost)}</strong>.<p>Разрешение: ${escapeHtml(details.scope.join(', '))} — поиск станций и получение информации; управление нативным звуком не реализовано.</p><form method="post" action="/authorize" autocomplete="off"><input type="hidden" name="handle" value="${escapeHtml(handle)}"><p><label>Ключ владельца World Radio <input type="password" name="password" maxlength="1024" autocomplete="current-password"></label></p><button name="decision" value="approve">Разрешить</button> <button name="decision" value="deny">Отказать</button></form></html>`;
 }
 
+// Diagnostic labels are fixed, not a reflection of the provider's error description or request.
+// Keep real OAuth error redirects unchanged, and do not expose credentials, identifiers or raw URLs.
+function authorizationDiagnostic(error, method) {
+  if(method==='GET') {
+    switch(error.description) {
+      case 'client_id is required': return 'AUTH-GET-CLIENT-MISSING: Client ID is missing.';
+      case 'Invalid client_id': return 'AUTH-GET-CLIENT-UNKNOWN: Client ID was not found.';
+      case 'Invalid redirect URI': return 'AUTH-GET-REDIRECT: Redirect URI was rejected.';
+      case 'Authorization request was sent to an unconfigured endpoint': return 'AUTH-GET-ENDPOINT: Authorization endpoint was rejected.';
+      default: return 'AUTH-GET-REJECTED: Authorization request was rejected.';
+    }
+  }
+  switch(error.description) {
+    case 'This authorization was not started in this browser; start again': return 'AUTH-POST-COOKIE-MISSING: Browser binding cookie is missing.';
+    case 'This authorization belongs to a different browser session; start again': return 'AUTH-POST-COOKIE-MISMATCH: Browser binding cookie does not match.';
+    case 'This authorization expired or was already used; start again': return 'AUTH-POST-TRANSACTION: Authorization transaction is missing, expired, used or unreadable.';
+    case 'Missing transaction handle': return 'AUTH-POST-HANDLE: Transaction handle is missing.';
+    case 'Approved scopes must be ones this server supports': return 'AUTH-POST-SCOPE: Approved scope was rejected.';
+    case 'Invalid redirect URI': return 'AUTH-POST-REDIRECT: Redirect URI was rejected.';
+    default: return 'AUTH-POST-REJECTED: Authorization consent was rejected.';
+  }
+}
+
 async function authorize(request, env) {
   const oauth = env.OAUTH_PROVIDER;
   try {
@@ -82,7 +105,7 @@ async function authorize(request, env) {
   } catch(error) {
     if(error instanceof AuthorizationError){
       if(request.method==='GET' && error.redirectTo) return new Response(null,{status:302,headers:{...noStore,Location:error.redirectTo}});
-      return plain('Authorization rejected or expired; start again',400);
+      return plain(authorizationDiagnostic(error,request.method)+' Start again from ChatGPT.',400);
     }
     throw error;
   }
