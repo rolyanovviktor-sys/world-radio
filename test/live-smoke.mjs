@@ -88,4 +88,7 @@ test('live OAuth sends a browser binding cookie and accepts a same-browser conse
   const valid=await deny(await consent(),true);
   assert.equal(valid.status,302,'consent refusal with browser binding');
   assert.equal(new URL(valid.headers.get('location')).searchParams.get('error'),'access_denied');
+  const race=await consent();
+  const replies=await Promise.all([deny(race,true),deny(race,true),deny(race,true)]);
+  assert.deepEqual(replies.map(r=>r.status).sort((a,b)=>a-b),[302,400,400]);
 });
