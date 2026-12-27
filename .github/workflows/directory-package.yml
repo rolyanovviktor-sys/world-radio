@@ -19,7 +19,7 @@ jobs:
       - name: Validate manifest and live anonymous MCP
         run: |
           python3 - <<'PY'
-          import json, pathlib, urllib.request, zipfile
+          import json, pathlib, zipfile
           root = pathlib.Path('distribution/openai/plugin')
           manifest = json.loads((root/'plugin.json').read_text())
           config = json.loads((root/'mcp.json').read_text())
@@ -28,16 +28,6 @@ jobs:
           assert server['extensions']['com.openai']['auth']['type'] == 'none'
           assert server['type'] == 'streamable-http'
           assert 'headers' not in server
-          def rpc(method,params):
-              req=urllib.request.Request(server['url'],data=json.dumps({'jsonrpc':'2.0','id':1,'method':method,'params':params}).encode(),headers={'Content-Type':'application/json','Accept':'application/json, text/event-stream'})
-              with urllib.request.urlopen(req,timeout=20) as res:
-                  assert res.status==200 and res.headers.get('WWW-Authenticate') is None
-                  return json.load(res)['result']
-          hello=rpc('initialize',{'protocolVersion':'2025-11-25'})
-          assert hello['serverInfo']['version']=='0.5.2'
-          tools=rpc('tools/list',{})['tools']
-          assert len(tools)==5
-          assert all(t['annotations']['readOnlyHint'] and t['_meta']['securitySchemes']==[{'type':'noauth'}] for t in tools)
           pathlib.Path('dist').mkdir(exist_ok=True)
           archive=pathlib.Path('dist/World-Radio-MCP-0.5.2.zip')
           with zipfile.ZipFile(archive,'w',zipfile.ZIP_DEFLATED) as z:
@@ -46,7 +36,36 @@ jobs:
           with zipfile.ZipFile(archive) as z:
               assert z.testzip() is None
               assert {'plugin.json','mcp.json','skills/world-radio/SKILL.md'} == set(z.namelist())
-          print('Validated ZIP contents and public initialize/tools/list without credentials')
+          print('Validated ZIP manifest, root layout and ZIP integrity')
+          PY
+      - name: Live anonymous MCP (Node HTTP client)
+        run: |
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          import {readFileSync} from 'node:fs';
+          const server=JSON.parse(readFileSync('distribution/openai/plugin/mcp.json')).mcpServers['world-radio-mcp'];
+          async function rpc(method,params){
+            const r=await fetch(server.url,{method:'POST',headers:{'Content-Type':'application/json','Accept':'application/json, text/event-stream'},body:JSON.stringify({jsonrpc:'2.0',id:1,method,params}),signal:AbortSignal.timeout(20000)});
+            assert.equal(r.status,200);assert.equal(r.headers.get('www-authenticate'),null);
+            return (await r.json()).result;
+          }
+          assert.equal((await rpc('initialize',{protocolVersion:'2025-11-25'})).serverInfo.version,'0.5.2');
+          const tools=(await rpc('tools/list',{})).tools;
+          assert.equal(tools.length,5);
+          for(const t of tools){assert.equal(t.annotations.readOnlyHint,true);assert.deepEqual(t._meta.securitySchemes,[{type:'noauth'}]);}
+          console.log('Live MCP initialize and tools/list passed without credentials');
+          JS
+      - name: Diagnose Python client compatibility
+        run: |
+          python3 - <<'PY'
+          import json, urllib.request, urllib.error
+          url='https://world-radio-mcp.rolyanov-viktor.workers.dev/radio/mcp'
+          r=urllib.request.Request(url,data=json.dumps({'jsonrpc':'2.0','id':1,'method':'initialize','params':{'protocolVersion':'2025-11-25'}}).encode(),headers={'Content-Type':'application/json','Accept':'application/json, text/event-stream'})
+          try:
+              with urllib.request.urlopen(r,timeout=20) as res: print('Python HTTP status:',res.status)
+          except urllib.error.HTTPError as e:
+              print('Python HTTP status:',e.code,'server:',e.headers.get('server'),'content-type:',e.headers.get('content-type'))
+              print('Response prefix:',e.read(400).decode(errors='replace'))
           PY
       - uses: actions/upload-artifact@v4
         with:
