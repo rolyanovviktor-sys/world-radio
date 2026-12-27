@@ -13,7 +13,8 @@ test('real browser accepts and refuses OAuth consent, returns callback, exchange
  const browser=await chromium.launch({executablePath:process.env.CHROME_PATH||'/usr/bin/google-chrome',headless:true,args:['--no-sandbox']});
  try{
   for(const decision of ['deny','approve']){
-   const context=await browser.newContext();
+   // The runner uses a short-lived, self-signed loopback TLS certificate only.
+   const context=await browser.newContext({ignoreHTTPSErrors:true});
    try{
     const verifier=randomBytes(32).toString('base64url'),state=randomBytes(16).toString('base64url');
     const page=await context.newPage();
