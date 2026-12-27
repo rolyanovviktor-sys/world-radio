@@ -60,15 +60,18 @@ test("MCP iframe handshakes, waits for user action, plays local fixture, and sto
 test("standalone world player filters metadata, selects a non-default station and plays an intercepted synthetic WAV",{timeout:45000},async()=>{
  const browser=await chromium.launch({executablePath:process.env.CHROME_PATH||"/usr/bin/google-chrome",headless:true,args:["--no-sandbox"]});
  try{
-  const context=await browser.newContext(),page=await context.newPage();
+  const context=await browser.newContext({viewport:{width:390,height:844},isMobile:true,hasTouch:true}),page=await context.newPage();
+  const errors=[];page.on("pageerror",error=>errors.push(String(error)));
   const fake="https://global-radio.example/authorized-fixture.wav";const source=wav();
   let requests=0,soundRequests=0,unexpected=[];
   await context.route("**/*",async route=>{
    const url=new URL(route.request().url());
    if(url.href==="https://player.test/player")return route.fulfill({contentType:"text/html",body:playerHtml(false)});
    if(url.origin==="https://player.test"&&url.pathname==="/catalog"){
-    requests++;assert.equal(url.searchParams.get("country"),"Japan");
-    return route.fulfill({contentType:"application/json",body:JSON.stringify({stations:[{name:"Japan synthetic fixture",country:"Japan",language:"Japanese",codec:"WAV",streamUrl:fake}],count:1,playerUrl:"https://player.test/player"})});
+    requests++;assert.equal(url.searchParams.has("query"),false);
+    const country=url.searchParams.get("country");assert.ok(country===null||country==="JP");
+    const name=country==="JP"?"Japan synthetic fixture":"Worldwide synthetic fixture";
+    return route.fulfill({contentType:"application/json",body:JSON.stringify({stations:[{name,country:country==="JP"?"Japan":"France",language:"Japanese",codec:"WAV",streamUrl:fake}],count:1,playerUrl:"https://player.test/player"})});
    }
    if(url.href===fake){soundRequests++;const range=route.request().headers().range;const m=/^bytes=(\d+)-(\d*)$/.exec(range||"");
     if(m){let start=Number(m[1]),end=Math.min(m[2]?Number(m[2]):source.length-1,source.length-1);return route.fulfill({status:206,headers:{"Content-Type":"audio/wav","Accept-Ranges":"bytes","Content-Range":"bytes "+start+"-"+end+"/"+source.length},body:source.subarray(start,end+1)});}
@@ -78,13 +81,19 @@ test("standalone world player filters metadata, selects a non-default station an
    unexpected.push(url.hostname);return route.abort();
   });
   await page.goto("https://player.test/player");
-  assert.equal(await page.locator("#play").isDisabled(),true);assert.equal(soundRequests,0);assert.equal(requests,0);
-  await page.locator("#country").fill("Japan");await page.locator("#search").click();
+  await page.getByText("Worldwide synthetic fixture",{exact:true}).waitFor();
+  assert.equal(await page.locator("#play").isDisabled(),true);assert.equal(soundRequests,0);assert.equal(requests,1);
+  assert.equal(await page.locator("#query").isVisible(),false);
+  assert.ok(await page.locator("#country option").count()>240);
+  assert.equal(await page.locator("#random").isEnabled(),true);
+  await page.locator("#random").click();assert.equal(await page.locator("#station").textContent(),"Worldwide synthetic fixture");assert.equal(soundRequests,0);
+  await page.locator("#country").selectOption("JP");await page.locator("#search").click();
+  await page.getByText("Japan synthetic fixture",{exact:true}).waitFor();
   await page.locator(".station-result").first().click();assert.equal(await page.locator("#station").textContent(),"Japan synthetic fixture");
   assert.equal(soundRequests,0,"selection must not auto-load audio");
   await page.locator("#play").click();
   await page.waitForFunction(()=>document.querySelector("#audio").currentTime>0.15,{},{timeout:12000});
   assert.ok(soundRequests>0);await page.locator("#stop").click();
-  assert.equal(await page.locator("#audio").evaluate(a=>a.paused&&!a.hasAttribute("src")),true);assert.deepEqual(unexpected,[]);
+  assert.equal(await page.locator("#audio").evaluate(a=>a.paused&&!a.hasAttribute("src")),true);assert.deepEqual(unexpected,[]);assert.deepEqual(errors,[]);assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
  }finally{await browser.close();}
 });
