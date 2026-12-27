@@ -39,3 +39,21 @@ test('live MCP rejects arbitrary bearer token',async()=>{
 test('live MCP rejects foreign Origin',async()=>{
   assert.equal((await rpc(undefined,'https://untrusted.example')).status,403);
 });
+
+test('live 0.4.0 player is served without starting audio',async()=>{
+  const r=await request('/player');
+  assert.equal(r.status,200,'new browser player route must be live');
+  assert.match(r.headers.get('content-type')||'',/text\/html/);
+  const csp=r.headers.get('content-security-policy')||'';
+  assert.match(csp,/media-src https:/);
+  assert.match(csp,/frame-ancestors 'none'/);
+  const html=await r.text();
+  assert.match(html,/world-radio-player/);
+  assert.match(html,/0\.4\.0/);
+  assert.match(html,/preload="none"/);
+  assert.match(html,/id="play" disabled/);
+});
+test('MCP OPTIONS continues to permit Authorization without a bearer token',async()=>{
+  const r=await request('/mcp',{method:'OPTIONS',headers:{'Access-Control-Request-Headers':'authorization,content-type'}});
+  assert.equal(r.status,204);assert.match(r.headers.get('access-control-allow-headers')||'',/authorization/i);
+});
