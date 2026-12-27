@@ -25,8 +25,20 @@ test('real Chrome stores and sends the live OAuth browser cookie on a form POST'
   assert.equal(result.status(),200);
   const cookies=await context.cookies(base);
   assert.ok(cookies.some(c=>c.secure&&c.httpOnly&&c.sameSite==='Lax'&&c.path==='/'),'secure HttpOnly browser cookie not stored');
-  await page.locator('button[value="deny"]').click();
-  await page.waitForURL(u=>u.origin+u.pathname===callback,{timeout:15000});
-  assert.equal(callbackObserved,true,'form POST did not return OAuth access_denied');
+  const submission=page.waitForResponse(response=>response.url().split('?')[0]===base+'/authorize'&&response.request().method()==='POST',{timeout:15000});
+  await page.locator('button[value="deny"]').click({noWaitAfter:true});
+  const response=await submission;
+  const headers=await response.request().allHeaders();
+  console.log('Browser consent POST: status='+response.status()+' cookies='+Boolean(headers.cookie)+' sameOrigin='+ (headers.origin===base));
+  if(response.status()!==302){
+   const body=await response.text();
+   const diagnostic=body.match(/AUTH-(?:GET|POST)-[A-Z-]+/)?.[0]||'no-safe-diagnostic';
+   console.log('Browser consent diagnostic: '+diagnostic);
+  }
+  assert.equal(response.status(),302,'consent POST status');
+  const redirect=new URL(response.headers().location);
+  assert.equal(redirect.origin+redirect.pathname,callback);
+  assert.equal(redirect.searchParams.get('error'),'access_denied');
+  assert.equal(redirect.searchParams.get('state'),state);
  }finally{await browser.close();}
 });
