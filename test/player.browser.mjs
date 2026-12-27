@@ -1,0 +1,58 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { chromium } from "playwright-core";
+import { playerHtml } from "../src/player.js";
+
+// A generated 4-second silent PCM diagnostic fixture, not a radio recording.
+function wav() {
+  const hz=16000, bytes=hz*4*2;
+  const b=Buffer.alloc(44+bytes);
+  b.write("RIFF",0);b.writeUInt32LE(36+bytes,4);b.write("WAVEfmt ",8);
+  b.writeUInt32LE(16,16);b.writeUInt16LE(1,20);b.writeUInt16LE(1,22);
+  b.writeUInt32LE(hz,24);b.writeUInt32LE(hz*2,28);b.writeUInt16LE(2,32);
+  b.writeUInt16LE(16,34);b.write("data",36);b.writeUInt32LE(bytes,40);
+  return b;
+}
+test("MCP iframe handshakes, waits for user action, plays local fixture, and stops", { timeout:45000 }, async()=>{
+  const browser=await chromium.launch({executablePath:process.env.CHROME_PATH||"/usr/bin/google-chrome",headless:true,args:["--no-sandbox"]});
+  try {
+    const context=await browser.newContext();
+    const page=await context.newPage();
+    let mediaRequests=0,unexpected=[];
+    const fake="https://s35.derstream.net/ci-synthetic-fixture.wav";
+    const source=wav();
+    const hostHtml='<iframe id="widget" src="/widget"></iframe><script>window.addEventListener("message",e=>{if(e.source!==document.getElementById("widget").contentWindow)return;if(e.data?.method==="ui/initialize"){e.source.postMessage({jsonrpc:"2.0",id:e.data.id,result:{protocolVersion:"2026-01-26",hostInfo:{name:"test-host",version:"1"},hostCapabilities:{}}},"*")}if(e.data?.method==="ui/notifications/initialized"){e.source.postMessage({jsonrpc:"2.0",method:"ui/notifications/tool-result",params:{structuredContent:{selectedStation:{name:"Synthetic fixture",streamUrl:"'+fake+'"},playerUrl:"https://player.test/player"}}},"*")}})</script>';
+    // Intercept EVERY request. Never contact an external radio server.
+    await context.route("**/*",async route=>{
+      const url=route.request().url();
+      if(url==="https://player.test/")return route.fulfill({contentType:"text/html",body:hostHtml});
+      if(url==="https://player.test/widget")return route.fulfill({contentType:"text/html",body:playerHtml(true)});
+      if(url===fake){
+        mediaRequests++;
+        const range=route.request().headers().range;
+        const match=/^bytes=(\d+)-(\d*)$/.exec(range||"");
+        if(match){const start=Number(match[1]),end=Math.min(match[2]?Number(match[2]):source.length-1,source.length-1);return route.fulfill({status:206,headers:{"Content-Type":"audio/wav","Accept-Ranges":"bytes","Content-Range":"bytes "+start+"-"+end+"/"+source.length},body:source.subarray(start,end+1)});}
+        return route.fulfill({status:200,headers:{"Content-Type":"audio/wav","Accept-Ranges":"bytes"},body:source});
+      }
+      if(url==="https://player.test/favicon.ico")return route.fulfill({status:204});
+      unexpected.push(url);return route.abort();
+    });
+    await page.goto("https://player.test/");
+    const frame=page.frames().find(f=>f.url()==="https://player.test/widget");
+    assert.ok(frame);
+    await frame.waitForFunction(()=>document.querySelector("#station").textContent==="Synthetic fixture");
+    assert.equal(mediaRequests,0,"no network before Play");
+    await frame.locator("#play").click();
+    await frame.waitForFunction(()=>document.querySelector("#audio").currentTime>0.15,{},{timeout:12000});
+    assert.ok(mediaRequests>0);
+    assert.equal(await frame.locator("#status").textContent(),"Браузер воспроизводит поток");
+    await frame.locator("#stop").click();
+    assert.equal(await frame.locator("#audio").evaluate(a=>a.paused&&!a.hasAttribute("src")),true);
+    assert.equal(await frame.locator("#status").textContent(),"Остановлено");
+    await page.evaluate(()=>document.querySelector("iframe").contentWindow.postMessage({jsonrpc:"2.0",method:"ui/notifications/tool-result",params:{structuredContent:{selectedStation:{name:"Other source",streamUrl:"https://other.example/stream.wav"},playerUrl:"https://player.test/player"}}},"*"));
+    await frame.waitForFunction(()=>document.querySelector("#station").textContent==="Other source");
+    assert.equal(await frame.locator("#play").isDisabled(),true);
+    assert.equal(await frame.locator("#external").isVisible(),true);
+    assert.deepEqual(unexpected,[]);
+  } finally {await browser.close();}
+});
