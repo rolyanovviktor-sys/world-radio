@@ -1,4 +1,4 @@
-import {handleMcpRequest,handleCatalogRequest,UPSTREAM_TIMEOUT_MS} from "./index.js";
+import {handleMcpRequest,handleCatalogRequest,handleRadioCommand,UPSTREAM_TIMEOUT_MS} from "./index.js";
 import {playerHtml} from "./player.js";
 const headers={"Cache-Control":"no-store","X-Content-Type-Options":"nosniff","Referrer-Policy":"no-referrer"};
 const aliceOrigins=["https://alice.yandex.ru","https://ya.ru","https://yandex.ru"];
@@ -36,6 +36,7 @@ export async function handlePublicRadio(request,env={},fetchFn=fetch){
    },{publicAlice:true});
  }
  if(path==="/catalog")return handleCatalogRequest(request,fetchFn,env);
+ if(path==="/radio-command")return handleRadioCommand(request,fetchFn,env);
  if(path==="/player"&&request.method==="GET")return new Response(playerHtml(false),{headers:{...headers,'Content-Type':'text/html; charset=utf-8','Content-Security-Policy':"default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; media-src https:; frame-ancestors 'none'; base-uri 'none'"}});
  if(path==="/diagnostic-tone.wav")return audioResponse(request);
  if(path==="/audio-check"&&request.method==="GET")return new Response('<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>World Radio — Проверка звука</title><h1>Проверка звука World Radio</h1><p>Нажмите кнопку воспроизведения. Прозвучит короткий тестовый сигнал, не радиоэфир.</p><audio controls preload="none" src="/diagnostic-tone.wav"></audio><p><a href="/player">Перейти к мировому радио</a></p></html>',{headers:{...headers,"Content-Type":"text/html; charset=utf-8","Content-Security-Policy":"default-src 'none'; media-src 'self'; frame-ancestors 'none'; base-uri 'none'"}});

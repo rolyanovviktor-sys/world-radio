@@ -1,3 +1,4 @@
+import {radioIntent} from "./radio-intent.js";
 import { PLAYER_URI, playerHtml, playerResource, playerLink } from "./player.js";
 const RADIO_BROWSER_MIRRORS = [
   "https://de1.api.radio-browser.info",
@@ -113,12 +114,16 @@ const TOOLS = [
   },
   {
     name: "radio_play",
-    description: "Open the browser radio player for an authorized HTTPS audio source. User must press Play; cannot control a native Yandex device.",
+    description: "Use for requests to play radio even without a station title (e.g. «включи рок радио»). Pass the original request or genre/country/language. Select one matching station from the world catalog, return its actual name and player URL. Never claim native playback; opening the browser and pressing Play may be required.",
     _meta: { ui: { resourceUri: PLAYER_URI }, "openai/outputTemplate": PLAYER_URI },
     inputSchema: {
       type: "object",
       properties: {
-        streamUrl: { type: "string", maxLength: 2048, description: "Direct authorized HTTPS stream URL; omit to open world station search" },
+        request: { type: "string", maxLength: 200, description: "Original user command, for example включи рок радио; no station name needed" },
+        tag: { type: "string", maxLength: 80, description: "Optional genre, e.g. rock, jazz" },
+        language: { type: "string", maxLength: 80, description: "Optional broadcast language" },
+        query: { type: "string", maxLength: 120, description: "Optional station title when known" },
+        streamUrl: { type: "string", maxLength: 2048, description: "Direct authorized HTTPS source only if already known; otherwise use request" },
         name: { type: "string", maxLength: 160, description: "Station display name" },
         country: { type: "string", maxLength: 80, description: "Station country" }
       },
@@ -517,7 +522,7 @@ export function validateToolArguments(toolName, rawArgs) {
   const allowedKeysByTool = {
     radio_test: ["ping"],
     radio_search: ["query", "country", "language", "tag", "limit"],
-    radio_play: ["streamUrl", "name", "country"],
+    radio_play: ["streamUrl", "name", "country", "request", "tag", "language", "query"],
     radio_stop: [],
     radio_status: []
   };
@@ -573,7 +578,8 @@ export function validateToolArguments(toolName, rawArgs) {
     return {
       ...(streamUrl !== undefined ? { streamUrl } : {}),
       ...(name !== undefined ? { name } : {}),
-      ...(country !== undefined ? { country } : {})
+      ...(country !== undefined ? { country } : {}),
+      ...Object.fromEntries(["request","tag","language","query"].map(k=>[k,validateOptionalString(rawArgs,k,k==="request"?200:k==="query"?120:80)]).filter(([,v])=>v!==undefined))
     };
   }
 
@@ -809,24 +815,23 @@ export async function handleToolCall(
   }
 
   if (name === "radio_play") {
-    const streamUrl = args.streamUrl;
-    const stationName = args.name || "Selected station";
-    const country = args.country || "";
-
-    const payload = {
-      stateless: true,
-      status: streamUrl ? (streamUrl.startsWith("https:") ? "awaiting_user_play" : "unsupported_http_stream") : "choose_station",
-      playbackStarted: false,
-      nativePlaybackStarted: false,
-      nativePlaybackConfirmed: false,
-      reason:
-        "Откройте проигрыватель и нажмите «Включить». Состояние звука известно только браузеру; сервер не управляет Яндекс Станцией.",
-      selectedStation: streamUrl ? { name: stationName, streamUrl, country } : null
-    };
-    return {
-      content: [{ type: "text", text: JSON.stringify(payload, null, 2) }],
-      structuredContent: payload
-    };
+    let station=args.streamUrl?{name:args.name||"Selected station",streamUrl:args.streamUrl,country:args.country||""}:null;
+    let criteria=null;
+    const requested=Boolean(args.request||args.tag||args.language||args.country||args.query||args.name);
+    if(!station&&requested){
+      criteria=radioIntent(args);
+      const result=await searchRadioBrowser(criteria,fetchFn,timeoutMs,maxResponseBytes);
+      const playable=result.stations.filter(item=>{
+        try{const u=new URL(validatePublicStreamUrl(item.streamUrl));return u.protocol==="https:"&&!u.port&&u.hostname.includes(".")&&!/^(?:\d+\.){3}\d+$/.test(u.hostname)&&!/\.(local|localhost|internal|test|invalid)$/.test(u.hostname);}catch{return false;}
+      });
+      station=playable.find(item=>/^(MP3|AAC\+?)$/i.test(item.codec))||playable[0]||null;
+    }
+    const status=station?(station.streamUrl.startsWith("https:")?"awaiting_user_play":"unsupported_http_stream"):(requested?"no_matching_https_station":"choose_station");
+    const message=station?"Выбрана радиостанция: "+station.name+(station.country?" ("+station.country+")":"")+".":requested?"Не найдено подходящей станции с HTTPS-потоком. Попробуйте другой жанр, язык или страну.":"Выберите станцию или укажите жанр.";
+    const payload={stateless:true,status,playbackStarted:false,nativePlaybackStarted:false,nativePlaybackConfirmed:false,
+      message,stationName:station?.name||null,selectedStation:station,criteria,
+      reason:"Откройте ссылку проигрывателя и нажмите «Включить», если звук не начался. Сервер не управляет нативным воспроизведением Алисы."};
+    return {content:[{type:"text",text:JSON.stringify(payload,null,2)}],structuredContent:payload};
   }
 
   if (name === "radio_stop") {
@@ -1127,6 +1132,26 @@ export async function handleMcpRequest(request, fetchFn = fetch, timeoutMs = UPS
   }
 
   return jsonRpcError(id, -32601, `Method not found: ${method}`);
+}
+
+
+/** Resolve a natural-language request to catalog metadata; never fetch the station audio. */
+export async function handleRadioCommand(request,fetchFn=fetch,env={}){
+ const headers={"Cache-Control":"no-store","X-Content-Type-Options":"nosniff"};
+ const reply=(body,status=200)=>Response.json(body,{status,headers});
+ if(request.method!=="POST")return new Response(null,{status:405,headers:{...headers,Allow:"POST"}});
+ if(!isOriginAllowed(request,{}))return reply({error:"Forbidden origin"},403);
+ if(request.headers.get("content-type")?.split(";")[0].trim().toLowerCase()!=="application/json")return reply({error:"Expected JSON"},415);
+ let body;try{body=JSON.parse(await readBodyWithLimit(request,2048,4000));}catch{return reply({error:"Invalid request"},400);}
+ if(!isPlainObject(body)||Object.keys(body).some(k=>k!=="request")||typeof body.request!=="string"||!body.request.trim()||body.request.length>200)return reply({error:"Введите запрос длиной до 200 символов."},400);
+ const rate=checkRateLimit(request,{RATE_LIMIT_MAX_REQUESTS:20,RATE_LIMIT_WINDOW_MS:60000},Date.now(),"command:");
+ if(!rate.allowed)return reply({error:"Слишком много запросов. Повторите позже."},429);
+ try{
+  const result=await handleToolCall("radio_play",{request:body.request},fetchFn,4000,MAX_UPSTREAM_RESPONSE_BYTES);
+  const payload=result.structuredContent;
+  payload.playerUrl=playerLink(new URL(request.url).origin,payload.selectedStation);
+  return reply(payload);
+ }catch{return reply({error:"Каталог временно недоступен. Повторите попытку."},502);}
 }
 
 /** Public, read-only catalog route: provider metadata only, never audio. */

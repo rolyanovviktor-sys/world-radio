@@ -73,6 +73,11 @@ test("standalone world player filters metadata, selects a non-default station an
     const name=country==="JP"?"Japan synthetic fixture":"Worldwide synthetic fixture";
     return route.fulfill({contentType:"application/json",body:JSON.stringify({stations:[{name,country:country==="JP"?"Japan":"France",language:"Japanese",codec:"WAV",streamUrl:fake}],count:1,playerUrl:"https://player.test/player"})});
    }
+   if(url.origin==="https://player.test"&&url.pathname==="/radio-command"){
+    assert.equal(route.request().method(),"POST");assert.equal(route.request().postDataJSON().request,"Включи рок радио");
+    const station={name:"Rock synthetic fixture",country:"Japan",streamUrl:fake,codec:"WAV"};
+    return route.fulfill({contentType:"application/json",body:JSON.stringify({selectedStation:station,message:"Выбрана радиостанция: Rock synthetic fixture.",playerUrl:"https://player.test/player",playbackStarted:false})});
+   }
    if(url.href===fake){soundRequests++;const range=route.request().headers().range;const m=/^bytes=(\d+)-(\d*)$/.exec(range||"");
     if(m){let start=Number(m[1]),end=Math.min(m[2]?Number(m[2]):source.length-1,source.length-1);return route.fulfill({status:206,headers:{"Content-Type":"audio/wav","Accept-Ranges":"bytes","Content-Range":"bytes "+start+"-"+end+"/"+source.length},body:source.subarray(start,end+1)});}
     return route.fulfill({status:200,contentType:"audio/wav",body:source});
@@ -94,6 +99,11 @@ test("standalone world player filters metadata, selects a non-default station an
   await page.locator("#play").click();
   await page.waitForFunction(()=>document.querySelector("#audio").currentTime>0.15,{},{timeout:12000});
   assert.ok(soundRequests>0);await page.locator("#stop").click();
-  assert.equal(await page.locator("#audio").evaluate(a=>a.paused&&!a.hasAttribute("src")),true);assert.deepEqual(unexpected,[]);assert.deepEqual(errors,[]);assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
+  assert.equal(await page.locator("#audio").evaluate(a=>a.paused&&!a.hasAttribute("src")),true);await page.locator("#command").fill("Включи рок радио");
+  await page.locator("#commandButton").click();await page.waitForFunction(()=>document.querySelector("#station").textContent==="Rock synthetic fixture");
+  await page.waitForFunction(()=>document.querySelector("#audio").currentTime>0.15,{},{timeout:12000});
+  assert.match(await page.locator("#commandStatus").textContent(),/Rock synthetic fixture/);
+  await page.locator("#stop").click();
+  assert.deepEqual(unexpected,[]);assert.deepEqual(errors,[]);assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
  }finally{await browser.close();}
 });
