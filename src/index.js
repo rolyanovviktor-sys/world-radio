@@ -32,10 +32,10 @@ function getClientRateLimitKey(request) {
   return "anonymous";
 }
 
-export function checkRateLimit(request, env = {}, nowMs = Date.now()) {
+export function checkRateLimit(request, env = {}, nowMs = Date.now(), namespace = "") {
   const maxReq = parsePositiveIntEnv(env.RATE_LIMIT_MAX_REQUESTS, DEFAULT_RATE_LIMIT_MAX);
   const windowMs = parsePositiveIntEnv(env.RATE_LIMIT_WINDOW_MS, DEFAULT_RATE_LIMIT_WINDOW_MS);
-  const key = getClientRateLimitKey(request);
+  const key = namespace + getClientRateLimitKey(request);
 
   if (rateLimitBuckets.size > 5000) {
     for (const [k, entry] of rateLimitBuckets.entries()) {
@@ -867,7 +867,7 @@ function negotiateProtocolVersion(requestedVersion, fallbackVersion = DEFAULT_PR
   return requestedVersion;
 }
 
-export async function handleMcpRequest(request, fetchFn = fetch, timeoutMs = UPSTREAM_TIMEOUT_MS, env = {}) {
+export async function handleMcpRequest(request, fetchFn = fetch, timeoutMs = UPSTREAM_TIMEOUT_MS, env = {}, {publicAlice = false} = {}) {
   const effectiveMaxBodyBytes = parsePositiveIntEnv(env.MAX_BODY_BYTES, MAX_BODY_BYTES);
   const effectiveMaxUpstreamBytes = parsePositiveIntEnv(env.MAX_UPSTREAM_RESPONSE_BYTES, MAX_UPSTREAM_RESPONSE_BYTES);
   const effectiveDefaultVersion =
@@ -900,7 +900,7 @@ export async function handleMcpRequest(request, fetchFn = fetch, timeoutMs = UPS
     );
   }
 
-  const rl = checkRateLimit(request, env);
+  const rl = checkRateLimit(request, env, Date.now(), publicAlice ? "alice:" : "");
   if (!rl.allowed) {
     return new Response(
       JSON.stringify({
@@ -935,7 +935,7 @@ export async function handleMcpRequest(request, fetchFn = fetch, timeoutMs = UPS
     );
   }
 
-  if (url.pathname !== "/mcp") {
+  if (url.pathname !== (publicAlice ? "/alice/mcp" : "/mcp")) {
     return new Response(
       JSON.stringify({ error: "Not Found. Use /mcp for Streamable HTTP MCP." }),
       { status: 404, headers: { "Content-Type": "application/json; charset=utf-8", ...corsHeaders() } }
@@ -1059,24 +1059,24 @@ export async function handleMcpRequest(request, fetchFn = fetch, timeoutMs = UPS
     return jsonRpcResult(id, {
       protocolVersion: negotiatedVersion,
       capabilities: {
-        tools: {}, resources: {}
+        tools: {}, ...(publicAlice ? {} : {resources: {}})
       },
       serverInfo: {
-        name: "world-radio-mcp",
-        version: "0.5.0"
+        name: publicAlice ? "world-radio-alice" : "world-radio-mcp",
+        version: "0.5.1"
       }
     });
   }
 
-  if (method === "resources/list") return jsonRpcResult(id, { resources: [playerResource()] });
+  if (method === "resources/list") return jsonRpcResult(id, { resources: publicAlice ? [] : [playerResource()] });
   if (method === "resources/templates/list") return jsonRpcResult(id, { resourceTemplates: [] });
   if (method === "resources/read") {
-    if (body.params?.uri !== PLAYER_URI) return jsonRpcError(id, -32002, "Resource not found");
+    if (publicAlice || body.params?.uri !== PLAYER_URI) return jsonRpcError(id, -32002, "Resource not found");
     const resource = playerResource();
     return jsonRpcResult(id, { contents: [{ uri: resource.uri, mimeType: resource.mimeType, text: playerHtml(true), _meta: resource._meta }] });
   }
   if (method === "tools/list") {
-    return jsonRpcResult(id, { tools: TOOLS });
+    return jsonRpcResult(id, { tools: publicAlice ? TOOLS.map(({_meta, ...tool}) => ({...tool, annotations: {readOnlyHint:true, destructiveHint:false, openWorldHint:true}})) : TOOLS });
   }
 
   if (method === "tools/call") {
@@ -1105,6 +1105,11 @@ export async function handleMcpRequest(request, fetchFn = fetch, timeoutMs = UPS
           }));
         }
         result.content[0].text = JSON.stringify(payload, null, 2);
+      }
+      if (publicAlice && ["radio_status","radio_test","radio_stop"].includes(toolName.trim())) {
+        result.structuredContent.playerUrl = playerLink(url.origin,null);
+        result.structuredContent.audioCheckUrl = new URL("/audio-check",url.origin).href;
+        result.content[0].text = JSON.stringify(result.structuredContent,null,2);
       }
       return jsonRpcResult(id, result);
     } catch (err) {

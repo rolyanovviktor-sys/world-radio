@@ -1,7 +1,7 @@
 import { OAuthProvider, AuthorizationError } from '@cloudflare/workers-oauth-provider';
-import { handleMcpRequest, handleCatalogRequest, isOriginAllowed, readBodyWithLimit, checkRateLimit, UPSTREAM_TIMEOUT_MS } from './index.js';
+import { handleMcpRequest, isOriginAllowed, readBodyWithLimit, checkRateLimit, UPSTREAM_TIMEOUT_MS } from './index.js';
 
-import { playerHtml } from './player.js';
+import { handlePublicRadio } from './public-radio.js';
 import { consistentConsentKV } from './consent-store.js';
 export { ConsentTransactionStore } from './consent-store.js';
 
@@ -137,8 +137,6 @@ function providerFor(resource) {
     defaultHandler:{async fetch(request,env){
       const path=new URL(request.url).pathname;
       if(path==='/authorize') return authorize(request,env);
-      if(path==='/catalog') return handleCatalogRequest(request,fetch,env);
-      if(path==='/player' && request.method==='GET') return new Response(playerHtml(false),{headers:{...noStore,'Content-Type':'text/html; charset=utf-8','Content-Security-Policy':"default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; media-src https:; frame-ancestors 'none'; base-uri 'none'",'X-Content-Type-Options':'nosniff'}});
       if(path==='/health' && request.method==='GET') return Response.json({ok:true,service:'world-radio-mcp',authentication:'oauth',endpoint:'/mcp'},{headers:noStore});
       return plain('Not found',404);
     }},
@@ -159,6 +157,8 @@ function providerFor(resource) {
 
 export default {
   async fetch(request,env,ctx){
+    const publicResponse=await handlePublicRadio(request,env);
+    if(publicResponse)return publicResponse;
     if(!env?.OAUTH_KV || !env?.OAUTH_CONSENT || loginSecret(env).length<SECRET_MIN) return plain('Service unavailable: OAuth configuration incomplete',503);
     const url=new URL(request.url);
     const resource=env.OAUTH_RESOURCE_URL || url.origin+'/mcp';
