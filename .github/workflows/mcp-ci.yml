@@ -41,4 +41,16 @@ jobs:
           done
           test "$ready" = 1
           node --test test/oauth.integration.mjs
+          # Fresh isolate and KV/DO namespace for browser checks; do not lower real login throttling.
+          export TEST_MCP_BASE=https://127.0.0.1:8788
+          npx wrangler dev --local --local-protocol https --https-key-path /tmp/ci-oauth.key --https-cert-path /tmp/ci-oauth.crt --ip 127.0.0.1 --port 8788 --inspector-port 9230 --var MCP_AUTH_TOKEN:ci-only-owner-secret-0123456789-abcdef --persist-to /tmp/world-radio-ci-browser > /tmp/worker-browser.log 2>&1 &
+          browserworker=$!
+          trap 'kill "$worker" "$browserworker" 2>/dev/null || true; cat /tmp/worker.log /tmp/worker-browser.log' EXIT
+          ready=0
+          for i in $(seq 1 30); do
+            if curl --cacert /tmp/ci-oauth.crt -fs -o /dev/null https://127.0.0.1:8788/health; then ready=1; break; fi
+            if ! kill -0 "$browserworker" 2>/dev/null; then break; fi
+            sleep 1
+          done
+          test "$ready" = 1
           node --test test/oauth.browser.mjs
