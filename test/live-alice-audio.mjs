@@ -88,3 +88,25 @@ test("live public ChatGPT MCP accepts rock radio command and returns actual stat
  const web=await req("/radio-command",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({request:"Включи рок радио"})});
  assert.equal(web.status,200);const webResult=await web.json();assert.ok(webResult.stationName);assert.equal(webResult.playbackStarted,false);
 });
+
+test("Deployed World Radio 0.5.2 explicitly advertises anonymous public tools",{timeout:90000},async()=>{
+ let hello;
+ for(let i=0;i<24;i++){
+   const r=await rpc("/radio/mcp","initialize",{protocolVersion:"2025-11-25"});
+   if(r.status===200){hello=(await r.json()).result;if(hello?.serverInfo?.version==="0.5.2")break;}
+   await new Promise(resolve=>setTimeout(resolve,2500));
+ }
+ assert.equal(hello?.serverInfo?.version,"0.5.2");
+ const list=(await (await rpc("/radio/mcp","tools/list",{})).json()).result.tools;
+ assert.equal(list.length,5);
+ for(const tool of list){
+  assert.deepEqual(tool._meta.securitySchemes,[{type:"noauth"}]);
+  assert.equal(tool.annotations.readOnlyHint,true);
+  assert.equal(tool.annotations.destructiveHint,false);
+ }
+ for(const path of ["/radio/mcp","/alice/mcp"]){
+   const status=(await (await rpc(path,"tools/call",{name:"radio_status",arguments:{}})).json()).result.structuredContent;
+   assert.equal(status.endpoint,path);assert.equal(status.authentication,"none");assert.equal(status.nativePlaybackConfirmed,false);
+ }
+ const protectedResponse=await rpc("/mcp","tools/list",{});assert.equal(protectedResponse.status,401);
+});
