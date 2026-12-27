@@ -33,7 +33,14 @@ test("Live Worker serves original, non-silent diagnostic PCM; Chrome downloads a
   await page.goto(base+"/player#"+fragment);
   assert.equal(await page.locator("#play").isDisabled(),false);assert.equal(mediaRequests,0);
   await page.locator("#play").click();
-  await page.waitForFunction(()=>document.querySelector("#audio").currentTime>0.3,{},{timeout:12000});
+  // Poll the media element through Playwright without eval-based waitForFunction (production CSP forbids eval).
+  let observed=false;
+  for(let i=0;i<60;i++){
+    const state=await page.locator("#audio").evaluate(a=>({time:a.currentTime,paused:a.paused}));
+    if(state.time>0.3&&!state.paused){observed=true;break;}
+    await new Promise(resolve=>setTimeout(resolve,200));
+  }
+  assert.ok(observed,"audio playback clock did not advance");
   assert.ok(mediaRequests>0);assert.equal(await page.locator("#status").textContent(),"Браузер воспроизводит поток");
   await page.locator("#stop").click();assert.equal(await page.locator("#audio").evaluate(a=>a.paused&&!a.hasAttribute("src")),true);
   assert.deepEqual(unexpected,[]);
