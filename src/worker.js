@@ -1,6 +1,8 @@
 import { OAuthProvider, AuthorizationError } from '@cloudflare/workers-oauth-provider';
 import { handleMcpRequest, isOriginAllowed, readBodyWithLimit, checkRateLimit, UPSTREAM_TIMEOUT_MS } from './index.js';
 
+import { playerHtml } from './player.js';
+
 const SCOPE = 'mcp:read';
 const OWNER = 'world-radio-owner';
 const SECRET_MIN = 32;
@@ -131,6 +133,7 @@ function providerFor(resource) {
     defaultHandler:{async fetch(request,env){
       const path=new URL(request.url).pathname;
       if(path==='/authorize') return authorize(request,env);
+      if(path==='/player' && request.method==='GET') return new Response(playerHtml(false),{headers:{...noStore,'Content-Type':'text/html; charset=utf-8','Content-Security-Policy':"default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; media-src https:; frame-ancestors 'none'; base-uri 'none'",'X-Content-Type-Options':'nosniff'}});
       if(path==='/health' && request.method==='GET') return Response.json({ok:true,service:'world-radio-mcp',authentication:'oauth',endpoint:'/mcp'},{headers:noStore});
       return plain('Not found',404);
     }},

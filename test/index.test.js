@@ -66,7 +66,7 @@ describe("World Radio MCP comprehensive unit, integration, and security suite", 
       expect(res.status).toBe(200);
       const json = await res.json();
       expect(json.result.protocolVersion).toBe(ver);
-      expect(json.result.capabilities).toEqual({ tools: {} });
+      expect(json.result.capabilities).toEqual({ tools: {}, resources: {} });
     }
 
     const badVerRes = await handleMcpRequest(

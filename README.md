@@ -1,6 +1,6 @@
 # World Radio MCP
 
-Cloudflare Worker for Streamable HTTP MCP. Native audio playback is not implemented.
+Cloudflare Worker for Streamable HTTP MCP. Version 0.4 adds an MCP Apps browser player with local Play, Stop, volume, and buffering/error status. Remote native audio control is not implemented.
 
 ## OAuth for ChatGPT
 
@@ -15,3 +15,7 @@ Cloudflare Worker for Streamable HTTP MCP. Native audio playback is not implemen
 ## Testing
 
 `npm install`, `npm test`, `npm run test:node`. GitHub Actions additionally builds with Wrangler dry-run and starts a local Worker with a test-only secret and local KV to execute `node --test test/oauth.integration.mjs`. No production credentials are used. A successful local integration run does not verify a live Cloudflare deployment or a ChatGPT connector session.
+
+## Browser player
+
+Call radio_play to open the MCP resource and press Play. No audio loads before the user clicks. The inline widget permits the original configured stream origin only; other authorized public HTTPS sources can be opened in the standalone Worker /player page using the returned playerUrl. No server audio proxy is provided. Playback and stop are local to the player instance. HTTP-only sources and unsupported formats are not playable here. Use only sources you are authorized to access. Server status does not prove audible playback. This implementation does not control the Yandex Station or other widget instances.
