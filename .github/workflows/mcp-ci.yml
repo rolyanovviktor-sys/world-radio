@@ -39,3 +39,4 @@ jobs:
           done
           test "$ready" = 1
           node --test test/oauth.integration.mjs
+          node --test test/oauth.browser.mjs
