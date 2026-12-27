@@ -24,9 +24,14 @@ test('real browser accepts and refuses OAuth consent, returns callback, exchange
     const cdp=await context.newCDPSession(page);
     await cdp.send('Fetch.enable',{patterns:[{urlPattern:'https://chatgpt.com/*',requestStage:'Request'}]});
     let callbackMethod;
-    cdp.on('Fetch.requestPaused',async event=>{
-     returned=new URL(event.request.url);callbackMethod=event.request.method;
-     await cdp.send('Fetch.fulfillRequest',{requestId:event.requestId,responseCode:200,responseHeaders:[{name:'Content-Type',value:'text/html'}],body:Buffer.from('Local callback intercepted').toString('base64')});
+    const callbackCompleted=new Promise((resolve,reject)=>{
+     cdp.on('Fetch.requestPaused',async event=>{
+      try{
+       returned=new URL(event.request.url);callbackMethod=event.request.method;
+       await cdp.send('Fetch.fulfillRequest',{requestId:event.requestId,responseCode:200,responseHeaders:[{name:'Content-Type',value:'text/html'}],body:Buffer.from('Local callback intercepted').toString('base64')});
+       resolve();
+      }catch(error){reject(error);}
+     });
     });
     page.on('console',message=>{if(/content security policy|form-action/i.test(message.text()))console.log('Browser CSP violation detected');});
     page.on('requestfailed',req=>{if(req.isNavigationRequest())console.log('Navigation request failed: '+(req.failure()?.errorText||'unknown'));});
@@ -39,7 +44,7 @@ test('real browser accepts and refuses OAuth consent, returns callback, exchange
     if(decision==='approve')await page.locator('input[name=password]').fill(secret);
     const navigation=page.waitForURL(u=>u.origin+u.pathname===callback,{timeout:15000});
     await page.locator('button[value="'+decision+'"]').click({noWaitAfter:true});
-    await navigation;
+    await Promise.all([navigation,callbackCompleted]);
     assert.ok(returned,'callback not observed');
     assert.equal(callbackMethod,'GET','authorization form must not forward owner key');
     assert.equal(returned.searchParams.get('state'),state);
