@@ -57,3 +57,35 @@ test('MCP OPTIONS continues to permit Authorization without a bearer token',asyn
   const r=await request('/mcp',{method:'OPTIONS',headers:{'Access-Control-Request-Headers':'authorization,content-type'}});
   assert.equal(r.status,204);assert.match(r.headers.get('access-control-allow-headers')||'',/authorization/i);
 });
+
+test('live OAuth sends a browser binding cookie and accepts a same-browser consent refusal',async()=>{
+  const {createHash,randomBytes}=await import('node:crypto');
+  const callback='https://chatgpt.com/connector_platform_oauth_redirect';
+  const reg=await request('/oauth/register',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({client_name:'World Radio owner-authorized cookie check',redirect_uris:[callback],token_endpoint_auth_method:'none',grant_types:['authorization_code','refresh_token'],response_types:['code']})});
+  assert.ok([200,201].includes(reg.status),'DCR status '+reg.status);
+  const {client_id}=await reg.json();
+  assert.ok(client_id);
+  async function consent(){
+    const verifier=randomBytes(32).toString('base64url');
+    const page=await request('/authorize?'+new URLSearchParams({response_type:'code',client_id,redirect_uri:callback,scope:'mcp:read',state:randomBytes(16).toString('base64url'),resource:base+'/mcp',code_challenge:createHash('sha256').update(verifier).digest('base64url'),code_challenge_method:'S256'}));
+    assert.equal(page.status,200,'authorization GET');
+    const text=await page.text();
+    const handle=text.match(/name="handle" value="([^"]+)"/)?.[1];
+    assert.ok(handle);
+    const cookies=page.headers.getSetCookie();
+    assert.ok(cookies.length,'worker failed to emit Set-Cookie');
+    const cookie=cookies.map(x=>x.split(';')[0]).join('; ');
+    // Log attributes only, never cookie values, transaction IDs or response bodies.
+    for(const entry of cookies)console.log('Cookie attributes: '+entry.split(';').slice(1).map(x=>x.trim()).join('; '));
+    return {handle,cookie};
+  }
+  async function deny(p,sendCookie){
+    return request('/authorize',{method:'POST',headers:{Origin:base,'Content-Type':'application/x-www-form-urlencoded',...(sendCookie?{Cookie:p.cookie}:{})},body:new URLSearchParams({handle:p.handle,decision:'deny'})});
+  }
+  const missing=await deny(await consent(),false);
+  assert.equal(missing.status,400);
+  assert.match(await missing.text(),/AUTH-POST-COOKIE-MISSING/);
+  const valid=await deny(await consent(),true);
+  assert.equal(valid.status,302,'consent refusal with browser binding');
+  assert.equal(new URL(valid.headers.get('location')).searchParams.get('error'),'access_denied');
+});
