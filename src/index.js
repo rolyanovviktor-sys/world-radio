@@ -1078,7 +1078,7 @@ export async function handleMcpRequest(request, fetchFn = fetch, timeoutMs = UPS
       },
       serverInfo: {
         name: publicAlice ? "world-radio-alice" : publicRadio ? "world-radio-public" : "world-radio-mcp",
-        version: "0.5.1"
+        version: "0.5.2"
       }
     });
   }
@@ -1091,7 +1091,21 @@ export async function handleMcpRequest(request, fetchFn = fetch, timeoutMs = UPS
     return jsonRpcResult(id, { contents: [{ uri: resource.uri, mimeType: resource.mimeType, text: playerHtml(true), _meta: resource._meta }] });
   }
   if (method === "tools/list") {
-    return jsonRpcResult(id, { tools: publicAlice ? TOOLS.map(({_meta, ...tool}) => ({...tool, annotations: {readOnlyHint:true, destructiveHint:false, openWorldHint:true}})) : TOOLS });
+    const tools = TOOLS.map(({_meta, ...tool}) => {
+      // These RPCs only query public data or return local playback instructions.
+      // No audio is fetched or started, no account/device is modified.
+      const annotations = {
+        readOnlyHint: true,
+        destructiveHint: false,
+        openWorldHint: ["radio_test", "radio_search", "radio_play"].includes(tool.name),
+        idempotentHint: true
+      };
+      if (publicAlice) return {...tool, annotations};
+      // Declare anonymous access only for the public ChatGPT route; preserve the protected route.
+      const meta = publicRadio ? {..._meta, securitySchemes: [{type: "noauth"}]} : _meta;
+      return {...tool, annotations, ...(meta ? {_meta: meta} : {})};
+    });
+    return jsonRpcResult(id, {tools});
   }
 
   if (method === "tools/call") {
@@ -1121,7 +1135,9 @@ export async function handleMcpRequest(request, fetchFn = fetch, timeoutMs = UPS
         }
         result.content[0].text = JSON.stringify(payload, null, 2);
       }
-      if (publicAlice && ["radio_status","radio_test","radio_stop"].includes(toolName.trim())) {
+      if ((publicAlice || publicRadio) && ["radio_status","radio_test","radio_stop"].includes(toolName.trim())) {
+        result.structuredContent.endpoint = url.pathname;
+        result.structuredContent.authentication = "none";
         result.structuredContent.playerUrl = playerLink(url.origin,null);
         result.structuredContent.audioCheckUrl = new URL("/audio-check",url.origin).href;
         result.content[0].text = JSON.stringify(result.structuredContent,null,2);

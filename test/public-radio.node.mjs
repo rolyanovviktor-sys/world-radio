@@ -45,3 +45,32 @@ test("Diagnostic delivers non-silent original 440 Hz PCM and partial byte ranges
  const range=await handlePublicRadio(new Request(origin+"/diagnostic-tone.wav",{headers:{Range:"bytes=0-43"}}));assert.equal(range.status,206);assert.equal((await range.arrayBuffer()).byteLength,44);
  const page=await handlePublicRadio(new Request(origin+"/audio-check"));assert.equal(page.status,200);assert.match(await page.text(),/не радиоэфир/);
 });
+
+test("Public ChatGPT discovery declares no authentication and read-only tools", async()=>{
+ const call=async(method,params)=>handlePublicRadio(new Request(origin+"/radio/mcp",{
+  method:"POST",headers:{"Content-Type":"application/json","Accept":"application/json, text/event-stream","cf-connecting-ip":"public-metadata-test",Origin:"https://chatgpt.com"},
+  body:JSON.stringify({jsonrpc:"2.0",id:1,method,params})
+ }),{MCP_AUTH_TOKEN:"secret-not-used"},upstream);
+ const init=await call("initialize",{protocolVersion:"2025-11-25"});
+ assert.equal(init.status,200);assert.equal(init.headers.get("www-authenticate"),null);
+ assert.ok((await init.json()).result.capabilities.resources);
+ const list=(await (await call("tools/list",{})).json()).result.tools;
+ assert.equal(list.length,5);
+ for(const tool of list){
+  assert.deepEqual(tool._meta.securitySchemes,[{type:"noauth"}]);
+  assert.equal(tool.annotations.readOnlyHint,true);
+  assert.equal(tool.annotations.destructiveHint,false);
+  assert.equal(typeof tool.annotations.openWorldHint,"boolean");
+ }
+ assert.ok(list.find(x=>x.name==="radio_play")._meta.ui.resourceUri);
+ for(const name of ["radio_test","radio_status","radio_stop"]){
+  const payload=(await (await call("tools/call",{name,arguments:{}})).json()).result.structuredContent;
+  assert.equal(payload.endpoint,"/radio/mcp");assert.equal(payload.authentication,"none");
+  assert.ok(payload.audioCheckUrl.endsWith("/audio-check"));
+  assert.equal(payload.nativePlaybackConfirmed,false);
+ }
+});
+test("Public Alice diagnostics return anonymous route, not protected endpoint",async()=>{
+ const payload=(await (await rpc("tools/call",{name:"radio_test",arguments:{}},"alice-route")).json()).result.structuredContent;
+ assert.equal(payload.endpoint,"/alice/mcp");assert.equal(payload.authentication,"none");
+});
