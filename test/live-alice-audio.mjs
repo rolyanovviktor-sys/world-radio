@@ -46,3 +46,27 @@ test("Live Worker serves original, non-silent diagnostic PCM; Chrome downloads a
   assert.deepEqual(unexpected,[]);
  }finally{await browser.close();}
 });
+
+test("live World Radio opens real popular stations without name, filters country on mobile and never autoplays",{timeout:45000},async()=>{
+ const browser=await chromium.launch({executablePath:process.env.CHROME_PATH||"/usr/bin/google-chrome",headless:true,args:["--no-sandbox"]});
+ try {
+  const page=await browser.newPage({viewport:{width:390,height:844},isMobile:true,hasTouch:true});
+  const unexpected=[],errors=[];page.on("pageerror",error=>errors.push(String(error)));
+  await page.route("**/*",route=>{const u=new URL(route.request().url());if(u.origin!==base){unexpected.push(u.hostname);return route.abort();}return route.continue();});
+  const initial=page.waitForResponse(r=>new URL(r.url()).pathname==="/catalog"&&r.status()===200);
+  await page.goto(base+"/player");
+  const popular=await (await initial).json();assert.ok(popular.stations.length);
+  await page.locator(".station-result").first().waitFor();assert.equal(await page.locator("#query").isVisible(),false);
+  assert.ok(await page.locator("#country option").count()>240);assert.equal(await page.locator("#play").isDisabled(),true);
+  assert.equal(await page.locator("#audio").evaluate(a=>a.hasAttribute("src")),false);
+  await page.locator("#country").selectOption("JP");
+  const filtered=page.waitForResponse(r=>new URL(r.url()).searchParams.get("country")==="JP"&&r.status()===200);
+  await page.locator("#search").click();
+  const data=await (await filtered).json();assert.ok(data.stations.some(s=>s.country==="Japan"));
+  await page.locator(".station-result").filter({hasText:"Japan"}).first().waitFor();
+  await page.locator(".station-result").filter({hasText:"Japan"}).first().click();
+  assert.equal(await page.locator("#audio").evaluate(a=>a.hasAttribute("src")),false);
+  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
+  assert.deepEqual(unexpected,[]);assert.deepEqual(errors,[]);
+ }finally{await browser.close();}
+});
