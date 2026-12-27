@@ -152,3 +152,10 @@ test('authorization code cannot be exchanged with wrong verifier or resource',as
   const v=verifier();assert.equal((await exchange(c,await code(c,v),verifier())).status,400);
   assert.equal((await exchange(c,await code(c,v),v,'https://different.example/mcp')).status,400);
 });
+
+test('standalone browser player is served with restrictive CSP and no autoplay',async()=>{
+ const r=await request('/player');assert.equal(r.status,200);
+ const html=await r.text();assert.match(html,/preload="none"/);assert.match(html,/id="play" disabled/);
+ assert.match(r.headers.get('content-security-policy'),/media-src https:/);
+ assert.match(r.headers.get('content-security-policy'),/frame-ancestors 'none'/);
+});

@@ -1,3 +1,4 @@
+import { PLAYER_URI, playerHtml, playerResource, playerLink } from "./player.js";
 const RADIO_BROWSER_MIRRORS = [
   "https://de1.api.radio-browser.info",
   "https://nl1.api.radio-browser.info",
@@ -121,7 +122,8 @@ const TOOLS = [
   },
   {
     name: "radio_play",
-    description: "Stateless intent descriptor for a station; does NOT maintain audio state or start native playback on Yandex Station Duo Max.",
+    description: "Open the browser radio player for an authorized HTTPS audio source. User must press Play; cannot control a native Yandex device.",
+    _meta: { ui: { resourceUri: PLAYER_URI }, "openai/outputTemplate": PLAYER_URI },
     inputSchema: {
       type: "object",
       properties: {
@@ -134,7 +136,7 @@ const TOOLS = [
   },
   {
     name: "radio_stop",
-    description: "Stateless stop acknowledgement; does NOT confirm stopping native audio on Yandex Station Duo Max.",
+    description: "Explain how to stop the browser player locally; does not control other widget instances or external devices.",
     inputSchema: {
       type: "object",
       properties: {},
@@ -820,12 +822,12 @@ export async function handleToolCall(
 
     const payload = {
       stateless: true,
-      status: "unconfirmed_native_playback",
+      status: "awaiting_user_play",
       playbackStarted: false,
       nativePlaybackStarted: false,
       nativePlaybackConfirmed: false,
       reason:
-        "Нативное воспроизведение на Яндекс Станции Дуо Макс через удалённый облачный MCP-сервер не подтверждено. Сервер работает в stateless-режиме; звук на устройстве не запускается и не имитируется.",
+        "Откройте проигрыватель и нажмите «Включить». Состояние звука известно только браузеру; сервер не управляет Яндекс Станцией.",
       selectedStation: { name: stationName, streamUrl, country }
     };
     return {
@@ -840,7 +842,7 @@ export async function handleToolCall(
       status: "stateless_ack_native_unconfirmed",
       stoppedInMcpState: false,
       nativePlaybackConfirmed: false,
-      note: "Сервер не хранит состояние воспроизведения; подтверждение остановки нативного аудиовывода Дуо Макс отсутствует."
+      note: "Нажмите «Стоп» в активном проигрывателе. Сервер не может остановить звук в другом экземпляре виджета или на внешнем устройстве."
     };
     return {
       content: [{ type: "text", text: JSON.stringify(payload, null, 2) }],
@@ -1068,15 +1070,22 @@ export async function handleMcpRequest(request, fetchFn = fetch, timeoutMs = UPS
     return jsonRpcResult(id, {
       protocolVersion: negotiatedVersion,
       capabilities: {
-        tools: {}
+        tools: {}, resources: {}
       },
       serverInfo: {
         name: "world-radio-mcp",
-        version: "0.3.0"
+        version: "0.4.0"
       }
     });
   }
 
+  if (method === "resources/list") return jsonRpcResult(id, { resources: [playerResource()] });
+  if (method === "resources/templates/list") return jsonRpcResult(id, { resourceTemplates: [] });
+  if (method === "resources/read") {
+    if (body.params?.uri !== PLAYER_URI) return jsonRpcError(id, -32002, "Resource not found");
+    const resource = playerResource();
+    return jsonRpcResult(id, { contents: [{ uri: resource.uri, mimeType: resource.mimeType, text: playerHtml(true), _meta: resource._meta }] });
+  }
   if (method === "tools/list") {
     return jsonRpcResult(id, { tools: TOOLS });
   }
@@ -1098,6 +1107,11 @@ export async function handleMcpRequest(request, fetchFn = fetch, timeoutMs = UPS
         effectiveMaxUpstreamBytes,
         effectiveDefaultVersion
       );
+      if (toolName.trim() === "radio_play") {
+        const payload = result.structuredContent;
+        if (new URL(payload.selectedStation.streamUrl).protocol === "https:") payload.playerUrl = playerLink(url.origin, payload.selectedStation);
+        result.content[0].text = JSON.stringify(payload, null, 2);
+      }
       return jsonRpcResult(id, result);
     } catch (err) {
       const msg = err && err.message ? err.message : "Tool execution failed";
