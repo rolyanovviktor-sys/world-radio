@@ -2,6 +2,8 @@ import { OAuthProvider, AuthorizationError } from '@cloudflare/workers-oauth-pro
 import { handleMcpRequest, isOriginAllowed, readBodyWithLimit, checkRateLimit, UPSTREAM_TIMEOUT_MS } from './index.js';
 
 import { playerHtml } from './player.js';
+import { consistentConsentKV } from './consent-store.js';
+export { ConsentTransactionStore } from './consent-store.js';
 
 const SCOPE = 'mcp:read';
 const OWNER = 'world-radio-owner';
@@ -156,7 +158,7 @@ function providerFor(resource) {
 
 export default {
   async fetch(request,env,ctx){
-    if(!env?.OAUTH_KV || loginSecret(env).length<SECRET_MIN) return plain('Service unavailable: OAuth configuration incomplete',503);
+    if(!env?.OAUTH_KV || !env?.OAUTH_CONSENT || loginSecret(env).length<SECRET_MIN) return plain('Service unavailable: OAuth configuration incomplete',503);
     const url=new URL(request.url);
     const resource=env.OAUTH_RESOURCE_URL || url.origin+'/mcp';
     let canonical;
@@ -168,6 +170,6 @@ export default {
       return new Response(null,{status:204,headers:{'Access-Control-Allow-Origin':'*','Access-Control-Allow-Methods':'POST, OPTIONS','Access-Control-Allow-Headers':'Content-Type, Accept, MCP-Protocol-Version, Authorization'}});
     }
     // Fresh env prevents OAuth helpers from another host being reused.
-    return providerFor(resource).fetch(request,{...env},ctx);
+    return providerFor(resource).fetch(request,{...env,OAUTH_KV:consistentConsentKV(env.OAUTH_KV,env.OAUTH_CONSENT)},ctx);
   }
 };
