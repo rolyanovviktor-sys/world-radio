@@ -14,3 +14,5 @@ jobs:
         with:
           persist-credentials: false
       - run: node --test test/live-smoke.mjs
+      - run: npm install --no-save --no-audit --no-fund playwright-core@1.51.1
+      - run: node --test test/live-cookie-browser.mjs
