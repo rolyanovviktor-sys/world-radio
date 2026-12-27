@@ -11,34 +11,43 @@ test('real Chrome stores and sends the live OAuth browser cookie on a form POST'
  const verifier=randomBytes(32).toString('base64url');
  const state=randomBytes(16).toString('base64url');
  const url=base+'/authorize?'+new URLSearchParams({response_type:'code',client_id,redirect_uri:callback,scope:'mcp:read',state,resource:base+'/mcp',code_challenge:createHash('sha256').update(verifier).digest('base64url'),code_challenge_method:'S256'});
- const browser=await chromium.launch({executablePath:'/usr/bin/google-chrome',headless:true,args:['--no-sandbox']});
+ const browser=await chromium.launch({executablePath:'/usr/bin/google-chrome',headless:true,args:['--no-sandbox','--host-resolver-rules=MAP chatgpt.com ~NOTFOUND']});
  try{
   const context=await browser.newContext();
   const page=await context.newPage();
-  let callbackObserved=false;
-  await context.route(callback+'**',async route=>{
-   const returned=new URL(route.request().url());
-   callbackObserved=returned.searchParams.get('error')==='access_denied'&&returned.searchParams.get('state')===state;
-   await route.fulfill({contentType:'text/html',body:'Consent denial received'});
+  const cdp=await context.newCDPSession(page);
+  await cdp.send('Fetch.enable',{patterns:[{urlPattern:'https://chatgpt.com/*',requestStage:'Request'}]});
+  let callbackObserved=false,callbackMethod;
+  const callbackCompleted=new Promise((resolve,reject)=>{
+   cdp.on('Fetch.requestPaused',async event=>{
+    try{
+     const target=new URL(event.request.url);
+     let html='';
+     if(target.origin+target.pathname===callback){
+      callbackObserved=target.searchParams.get('error')==='access_denied'&&target.searchParams.get('state')===state;
+      callbackMethod=event.request.method;
+      html='Local callback intercepted';
+     }else if(target.pathname==='/'){
+      html='<a id="start" href="'+url.replaceAll('&','&amp;').replaceAll('"','&quot;')+'">Start consent</a>';
+     }
+     await cdp.send('Fetch.fulfillRequest',{requestId:event.requestId,responseCode:200,responseHeaders:[{name:'Content-Type',value:'text/html'}],body:Buffer.from(html).toString('base64')});
+     if(target.origin+target.pathname===callback)resolve();
+    }catch(error){reject(error);}
+   });
   });
-  const result=await page.goto(url);
+  // Simulate the real cross-origin navigation from ChatGPT without contacting it.
+  await page.goto('https://chatgpt.com/');
+  const consent=page.waitForResponse(r=>r.url().startsWith(base+'/authorize?')&&r.request().method()==='GET');
+  await page.locator('#start').click();
+  const result=await consent;
   assert.equal(result.status(),200);
+  assert.ok(result.headers()['content-security-policy'].includes("form-action 'self' "+callback),'deployed CSP missing validated callback');
   const cookies=await context.cookies(base);
   assert.ok(cookies.some(c=>c.secure&&c.httpOnly&&c.sameSite==='Lax'&&c.path==='/'),'secure HttpOnly browser cookie not stored');
-  const submission=page.waitForResponse(response=>response.url().split('?')[0]===base+'/authorize'&&response.request().method()==='POST',{timeout:15000});
+  const nav=page.waitForURL(u=>u.origin+u.pathname===callback,{timeout:15000});
   await page.locator('button[value="deny"]').click({noWaitAfter:true});
-  const response=await submission;
-  const headers=await response.request().allHeaders();
-  console.log('Browser consent POST: status='+response.status()+' cookies='+Boolean(headers.cookie)+' sameOrigin='+ (headers.origin===base));
-  if(response.status()!==302){
-   const body=await response.text();
-   const diagnostic=body.match(/AUTH-(?:GET|POST)-[A-Z-]+/)?.[0]||'no-safe-diagnostic';
-   console.log('Browser consent diagnostic: '+diagnostic);
-  }
-  assert.equal(response.status(),302,'consent POST status');
-  const redirect=new URL(response.headers().location);
-  assert.equal(redirect.origin+redirect.pathname,callback);
-  assert.equal(redirect.searchParams.get('error'),'access_denied');
-  assert.equal(redirect.searchParams.get('state'),state);
+  await Promise.all([nav,callbackCompleted]);
+  assert.equal(callbackObserved,true,'form POST did not return OAuth access_denied');
+  assert.equal(callbackMethod,'GET','form must not forward owner key');
  }finally{await browser.close();}
 });
