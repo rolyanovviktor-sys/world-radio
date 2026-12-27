@@ -79,6 +79,8 @@ test("live public ChatGPT MCP accepts rock radio command and returns actual stat
  assert.equal(output.criteria.tag,"rock");assert.ok(output.stationName);assert.equal(output.stationName,output.selectedStation.name);
  assert.equal(output.playbackStarted,false);assert.equal(output.nativePlaybackStarted,false);
  assert.ok(output.playerUrl.startsWith(base+"/player#"));assert.ok(output.selectedStation.streamUrl.startsWith("https:"));
+ const available=await (await req("/catalog?tag=rock&limit=25")).json();
+ if(available.stations.some(s=>s.streamUrl.startsWith("https:")&&!new URL(s.streamUrl).port&&s.tags.toLowerCase().split(",").map(t=>t.trim()).includes("rock")))assert.ok(output.selectedStation.tags.toLowerCase().split(",").map(t=>t.trim()).includes("rock"));
  console.log("Selected rock station: "+JSON.stringify({name:output.stationName,country:output.selectedStation.country,codec:output.selectedStation.codec,tags:output.selectedStation.tags,playerUrl:output.playerUrl}));
  const alice=await rpc("/alice/mcp","tools/call",{name:"radio_play",arguments:{request:"Включи джаз радио"}});
  assert.equal(alice.status,200);const jazz=(await alice.json()).result.structuredContent;
