@@ -159,3 +159,11 @@ test('standalone browser player is served with restrictive CSP and no autoplay',
  assert.match(r.headers.get('content-security-policy'),/media-src https:/);
  assert.match(r.headers.get('content-security-policy'),/frame-ancestors 'none'/);
 });
+
+test('concurrent consent submissions are atomically single-use',async()=>{
+  const {client_id:c}=await (await register()).json();
+  const page=await consentPage(c,verifier());
+  const attempts=await Promise.all([approve(page),approve(page),approve(page)]);
+  assert.deepEqual(attempts.map(r=>r.status).sort((a,b)=>a-b),[302,400,400]);
+  for(const r of attempts.filter(r=>r.status===400))assert.match(await r.text(),/AUTH-POST-TRANSACTION/);
+});

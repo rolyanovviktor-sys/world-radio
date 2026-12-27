@@ -16,3 +16,12 @@ UPSTREAM_TIMEOUT_MS = "8000"
 [[kv_namespaces]]
 binding = "OAUTH_KV"
 id = "ff3ccfd9670f45ad807edd51e99819ce"
+
+# Strongly consistent, short-lived OAuth consent transaction storage.
+[[durable_objects.bindings]]
+name = "OAUTH_CONSENT"
+class_name = "ConsentTransactionStore"
+
+[[migrations]]
+tag = "oauth-consent-v1"
+new_sqlite_classes = ["ConsentTransactionStore"]
