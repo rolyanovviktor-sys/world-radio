@@ -10,7 +10,7 @@ test('real browser accepts and refuses OAuth consent, returns callback, exchange
  const reg=await request('/oauth/register',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({client_name:'Browser CI',redirect_uris:[callback],token_endpoint_auth_method:'none',grant_types:['authorization_code','refresh_token'],response_types:['code']})});
  assert.ok([200,201].includes(reg.status));
  const {client_id}=await reg.json();
- const browser=await chromium.launch({executablePath:process.env.CHROME_PATH||'/usr/bin/google-chrome',headless:true,args:['--no-sandbox']});
+ const browser=await chromium.launch({executablePath:process.env.CHROME_PATH||'/usr/bin/google-chrome',headless:true,args:['--no-sandbox','--host-resolver-rules=MAP chatgpt.com ~NOTFOUND']});
  try{
   for(const decision of ['deny','approve']){
    // The runner uses a short-lived, self-signed loopback TLS certificate only.
@@ -19,9 +19,14 @@ test('real browser accepts and refuses OAuth consent, returns callback, exchange
     const verifier=randomBytes(32).toString('base64url'),state=randomBytes(16).toString('base64url');
     const page=await context.newPage();
     let returned;
-    await context.route(callback+'**',async route=>{
-     returned=new URL(route.request().url());
-     await route.fulfill({contentType:'text/html',body:'Redirect received by local test host'});
+    // Playwright routing may miss redirect destinations. Intercept the actual
+    // redirected request with Chromium DevTools, and block external DNS as a safety net.
+    const cdp=await context.newCDPSession(page);
+    await cdp.send('Fetch.enable',{patterns:[{urlPattern:'https://chatgpt.com/*',requestStage:'Request'}]});
+    let callbackMethod;
+    cdp.on('Fetch.requestPaused',async event=>{
+     returned=new URL(event.request.url);callbackMethod=event.request.method;
+     await cdp.send('Fetch.fulfillRequest',{requestId:event.requestId,responseCode:200,responseHeaders:[{name:'Content-Type',value:'text/html'}],body:Buffer.from('Local callback intercepted').toString('base64')});
     });
     page.on('console',message=>{if(/content security policy|form-action/i.test(message.text()))console.log('Browser CSP violation detected');});
     page.on('requestfailed',req=>{if(req.isNavigationRequest())console.log('Navigation request failed: '+(req.failure()?.errorText||'unknown'));});
@@ -36,6 +41,7 @@ test('real browser accepts and refuses OAuth consent, returns callback, exchange
     await page.locator('button[value="'+decision+'"]').click({noWaitAfter:true});
     await navigation;
     assert.ok(returned,'callback not observed');
+    assert.equal(callbackMethod,'GET','authorization form must not forward owner key');
     assert.equal(returned.searchParams.get('state'),state);
     if(decision==='deny'){assert.equal(returned.searchParams.get('error'),'access_denied');continue;}
     const code=returned.searchParams.get('code');assert.ok(code);
