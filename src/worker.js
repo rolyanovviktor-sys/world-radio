@@ -74,7 +74,9 @@ async function authorize(request, env) {
       for(const [k,v] of Object.entries(noStore)) tx.headers.set(k,v);
       // HTML form POSTs under no-referrer send Origin: null; keep only the origin, not the OAuth query.
       tx.headers.set('Referrer-Policy','strict-origin');
-      tx.headers.set('Content-Security-Policy',"default-src 'none'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'");
+      // Chromium also checks form-action on the OAuth cross-origin redirect.
+      // Permit only the exact callback already validated above; no arbitrary form targets.
+      tx.headers.set('Content-Security-Policy',"default-src 'none'; form-action 'self' "+auth.redirectUri+"; frame-ancestors 'none'; base-uri 'none'");
       tx.headers.set('X-Content-Type-Options','nosniff');
       return new Response(consentHTML(details,tx.handle),{headers:tx.headers});
     }
