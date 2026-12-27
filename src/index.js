@@ -824,7 +824,13 @@ export async function handleToolCall(
       const playable=result.stations.filter(item=>{
         try{const u=new URL(validatePublicStreamUrl(item.streamUrl));return u.protocol==="https:"&&!u.port&&u.hostname.includes(".")&&!/^(?:\d+\.){3}\d+$/.test(u.hostname)&&!/\.(local|localhost|internal|test|invalid)$/.test(u.hostname);}catch{return false;}
       });
-      station=playable.find(item=>/^(MP3|AAC\+?)$/i.test(item.codec))||playable[0]||null;
+      const desired=criteria.tag?.trim().toLowerCase();
+      const rank=item=>{
+        const tags=String(item.tags||"").toLowerCase().split(",").map(t=>t.trim());
+        const match=!desired?0:tags.includes(desired)?4:tags.some(t=>t.split(/\s+/).includes(desired))?2:0;
+        return match+(/^(MP3|AAC\+?)$/i.test(item.codec)?0.5:0);
+      };
+      station=playable.sort((a,b)=>rank(b)-rank(a))[0]||null;
     }
     const status=station?(station.streamUrl.startsWith("https:")?"awaiting_user_play":"unsupported_http_stream"):(requested?"no_matching_https_station":"choose_station");
     const message=station?"Выбрана радиостанция: "+station.name+(station.country?" ("+station.country+")":"")+".":requested?"Не найдено подходящей станции с HTTPS-потоком. Попробуйте другой жанр, язык или страну.":"Выберите станцию или укажите жанр.";

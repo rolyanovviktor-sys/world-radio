@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import {radioIntent} from "../src/radio-intent.js";
 import {handlePublicRadio} from "../src/public-radio.js";
 const base="https://radio.example.com";
-const fixture=[{name:"HTTP fixture",country:"Germany",codec:"MP3",url_resolved:"http://example.org/a"},{name:"Rock test station",country:"Germany",codec:"MP3",url_resolved:"https://example.org/b",tags:"rock"}];
+const fixture=[{name:"HTTP fixture",country:"Germany",codec:"MP3",url_resolved:"http://example.org/a"},{name:"Mixed pop rock fixture",country:"Germany",codec:"MP3",url_resolved:"https://example.org/mixed",tags:"dance,pop rock"},{name:"Rock test station",country:"Germany",codec:"MP3",url_resolved:"https://example.org/b",tags:"rock"}];
 const requests=[];
 const upstream=async url=>{const u=new URL(url);requests.push(u);assert.match(u.hostname,/api\.radio-browser\.info$/);assert.match(u.pathname,/stations\/search$/);return Response.json(fixture);};
 const call=async args=>{const r=await handlePublicRadio(new Request(base+"/alice/mcp",{method:"POST",headers:{"Content-Type":"application/json","cf-connecting-ip":"intent-rpc"},body:JSON.stringify({jsonrpc:"2.0",id:1,method:"tools/call",params:{name:"radio_play",arguments:args}})}),{},upstream);return (await r.json()).result.structuredContent;};
