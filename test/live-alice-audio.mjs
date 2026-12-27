@@ -70,3 +70,19 @@ test("live World Radio opens real popular stations without name, filters country
   assert.deepEqual(unexpected,[]);assert.deepEqual(errors,[]);
  }finally{await browser.close();}
 });
+
+test("live public ChatGPT MCP accepts rock radio command and returns actual station name without fetching music",async()=>{
+ const hello=await rpc("/radio/mcp","initialize",{protocolVersion:"2025-03-26"});
+ assert.equal(hello.status,200);assert.equal((await hello.json()).result.serverInfo.name,"world-radio-public");
+ const res=await rpc("/radio/mcp","tools/call",{name:"radio_play",arguments:{request:"Включи рок радио"}});
+ assert.equal(res.status,200);const output=(await res.json()).result.structuredContent;
+ assert.equal(output.criteria.tag,"rock");assert.ok(output.stationName);assert.equal(output.stationName,output.selectedStation.name);
+ assert.equal(output.playbackStarted,false);assert.equal(output.nativePlaybackStarted,false);
+ assert.ok(output.playerUrl.startsWith(base+"/player#"));assert.ok(output.selectedStation.streamUrl.startsWith("https:"));
+ console.log("Selected rock station: "+JSON.stringify({name:output.stationName,country:output.selectedStation.country,codec:output.selectedStation.codec,tags:output.selectedStation.tags,playerUrl:output.playerUrl}));
+ const alice=await rpc("/alice/mcp","tools/call",{name:"radio_play",arguments:{request:"Включи джаз радио"}});
+ assert.equal(alice.status,200);const jazz=(await alice.json()).result.structuredContent;
+ assert.equal(jazz.criteria.tag,"jazz");assert.ok(jazz.stationName);assert.equal(jazz.playbackStarted,false);
+ const web=await req("/radio-command",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({request:"Включи рок радио"})});
+ assert.equal(web.status,200);const webResult=await web.json();assert.ok(webResult.stationName);assert.equal(webResult.playbackStarted,false);
+});
