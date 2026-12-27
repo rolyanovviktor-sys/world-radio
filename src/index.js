@@ -12,16 +12,6 @@ export const ALLOWED_RADIO_BROWSER_HOSTS = new Set([
   "all.api.radio-browser.info"
 ]);
 
-const DEFAULT_STATION = {
-  id: "radio-luebeck-192",
-  name: "Radio Lübeck",
-  streamUrl: "https://s35.derstream.net/radioluebeck-192.mp3",
-  country: "Germany",
-  language: "German",
-  tags: "radio",
-  codec: "MP3",
-  bitrate: 192
-};
 
 export const MAX_BODY_BYTES = 65536; // 64 KiB max incoming JSON-RPC body
 export const MAX_UPSTREAM_RESPONSE_BYTES = 2 * 1024 * 1024; // 2 MiB max Radio Browser JSON response
@@ -107,7 +97,8 @@ const TOOLS = [
   },
   {
     name: "radio_search",
-    description: "Search global radio stations via allowlisted Radio Browser API mirrors by query, country, language, or tag.",
+    description: "Search world radio stations by name, country, language or genre. Present the global station picker; do not claim audio started.",
+    _meta: { ui: { resourceUri: PLAYER_URI }, "openai/outputTemplate": PLAYER_URI },
     inputSchema: {
       type: "object",
       properties: {
@@ -127,7 +118,7 @@ const TOOLS = [
     inputSchema: {
       type: "object",
       properties: {
-        streamUrl: { type: "string", maxLength: 2048, description: "Direct http(s) stream URL (defaults to Radio Lübeck)" },
+        streamUrl: { type: "string", maxLength: 2048, description: "Direct authorized HTTPS stream URL; omit to open world station search" },
         name: { type: "string", maxLength: 160, description: "Station display name" },
         country: { type: "string", maxLength: 80, description: "Station country" }
       },
@@ -518,9 +509,7 @@ function validateOptionalString(obj, key, maxLen) {
 }
 
 export function validateToolArguments(toolName, rawArgs) {
-  if (rawArgs === undefined) {
-    return {};
-  }
+  if (rawArgs === undefined) rawArgs = {};
   if (!isPlainObject(rawArgs)) {
     throw new Error("Tool arguments must be a JSON object");
   }
@@ -765,7 +754,7 @@ export async function handleToolCall(
     let catalogCheck = { reachable: false, error: null };
     try {
       const res = await searchRadioBrowser(
-        { query: "Radio Lübeck", limit: 1 },
+        { limit: 1 },
         fetchFn,
         timeoutMs,
         maxResponseBytes
@@ -816,19 +805,19 @@ export async function handleToolCall(
   }
 
   if (name === "radio_play") {
-    const streamUrl = args.streamUrl || DEFAULT_STATION.streamUrl;
-    const stationName = args.name || DEFAULT_STATION.name;
-    const country = args.country || DEFAULT_STATION.country;
+    const streamUrl = args.streamUrl;
+    const stationName = args.name || "Selected station";
+    const country = args.country || "";
 
     const payload = {
       stateless: true,
-      status: "awaiting_user_play",
+      status: streamUrl ? (streamUrl.startsWith("https:") ? "awaiting_user_play" : "unsupported_http_stream") : "choose_station",
       playbackStarted: false,
       nativePlaybackStarted: false,
       nativePlaybackConfirmed: false,
       reason:
         "Откройте проигрыватель и нажмите «Включить». Состояние звука известно только браузеру; сервер не управляет Яндекс Станцией.",
-      selectedStation: { name: stationName, streamUrl, country }
+      selectedStation: streamUrl ? { name: stationName, streamUrl, country } : null
     };
     return {
       content: [{ type: "text", text: JSON.stringify(payload, null, 2) }],
@@ -1074,7 +1063,7 @@ export async function handleMcpRequest(request, fetchFn = fetch, timeoutMs = UPS
       },
       serverInfo: {
         name: "world-radio-mcp",
-        version: "0.4.0"
+        version: "0.5.0"
       }
     });
   }
@@ -1107,9 +1096,14 @@ export async function handleMcpRequest(request, fetchFn = fetch, timeoutMs = UPS
         effectiveMaxUpstreamBytes,
         effectiveDefaultVersion
       );
-      if (toolName.trim() === "radio_play") {
+      if (["radio_play", "radio_search"].includes(toolName.trim())) {
         const payload = result.structuredContent;
-        if (new URL(payload.selectedStation.streamUrl).protocol === "https:") payload.playerUrl = playerLink(url.origin, payload.selectedStation);
+        payload.playerUrl = playerLink(url.origin, payload.selectedStation || null);
+        if(Array.isArray(payload.stations)) {
+          payload.stations = payload.stations.map(station => ({
+            ...station, playerUrl: playerLink(url.origin, station)
+          }));
+        }
         result.content[0].text = JSON.stringify(payload, null, 2);
       }
       return jsonRpcResult(id, result);
@@ -1124,6 +1118,27 @@ export async function handleMcpRequest(request, fetchFn = fetch, timeoutMs = UPS
   }
 
   return jsonRpcError(id, -32601, `Method not found: ${method}`);
+}
+
+/** Public, read-only catalog route: provider metadata only, never audio. */
+export async function handleCatalogRequest(request, fetchFn=fetch, env={}) {
+  const headers={"Cache-Control":"no-store","X-Content-Type-Options":"nosniff"};
+  const reply=(body,status=200,extra={})=>Response.json(body,{status,headers:{...headers,...extra}});
+  if(request.method!=="GET")return reply({error:"Method not allowed"},405,{Allow:"GET"});
+  const url=new URL(request.url);
+  if(url.search.length>2048)return reply({error:"Search parameters too long"},400);
+  const fields=["query","country","language","tag","limit"];
+  if([...url.searchParams.keys()].some(key=>!fields.includes(key)||url.searchParams.getAll(key).length!==1))return reply({error:"Invalid search parameters"},400);
+  let args={};
+  for(const key of fields)if(url.searchParams.has(key))args[key]=key==="limit"?Number(url.searchParams.get(key)):url.searchParams.get(key);
+  try{args=validateToolArguments("radio_search",args);}catch{return reply({error:"Invalid search parameters"},400);}
+  const rate=checkRateLimit(new Request(request.url,{headers:{"cf-connecting-ip":"catalog:"+(request.headers.get("cf-connecting-ip")||"anonymous")}}),{RATE_LIMIT_MAX_REQUESTS:20,RATE_LIMIT_WINDOW_MS:60000});
+  if(!rate.allowed)return reply({error:"Too many searches. Try again later."},429,{"Retry-After":String(rate.retryAfterSec)});
+  try{
+    const result=await searchRadioBrowser(args,fetchFn,parsePositiveIntEnv(env.UPSTREAM_TIMEOUT_MS,UPSTREAM_TIMEOUT_MS),parsePositiveIntEnv(env.MAX_UPSTREAM_RESPONSE_BYTES,MAX_UPSTREAM_RESPONSE_BYTES));
+    const stations=result.stations.slice(0,args.limit).map(station=>({...station,playerUrl:playerLink(url.origin,station)}));
+    return reply({stations,count:stations.length,playerUrl:playerLink(url.origin,null)});
+  }catch{return reply({error:"Radio catalog temporarily unavailable"},502);}
 }
 
 export default {

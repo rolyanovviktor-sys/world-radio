@@ -23,3 +23,6 @@ Call radio_play to open the MCP resource and press Play. No audio loads before t
 ## Consent storage migration
 
 The new Durable Object namespace uses SQLite (available on Workers Free). No existing KV registrations, tokens or secrets are changed. The new implementation deliberately does not read old KV consent transactions: a consent page opened before the migration must be restarted from ChatGPT. The adapter is pinned to the provider 1.2.4 transaction-key and cookie-validation contract. Missing/mismatched browser cookies are still rejected; an accepted transaction is consumed atomically and cannot be replayed.
+## World catalog (0.5)
+
+The standalone /player page now searches worldwide by station name, country, language and genre via the read-only, rate-limited /catalog metadata endpoint. No default radio station is selected. radio_search renders the same picker in an MCP-capable host; radio_play without a stream opens search. Audio remains client-local, with explicit Play and Stop controls. Unknown stream origins open the standalone browser player because widget CSP is intentionally restricted. HTTP-only sources may not be playable. No server audio proxy and no remote device playback.

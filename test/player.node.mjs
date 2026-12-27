@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {createPlaybackController, playerHtml, PLAYER_URI, playerLink} from "../src/player.js";
-import {handleMcpRequest} from "../src/index.js";
+import {handleMcpRequest,handleCatalogRequest} from "../src/index.js";
 function fakeAudio(){
  const handlers={};return {src:"",paused:true,error:null,addEventListener(n,f){handlers[n]=f},emit(n){handlers[n]?.()},pause(){this.paused=true},removeAttribute(){this.src=""},load(){},play(){this.paused=false;return Promise.resolve()}};
 }
@@ -30,4 +30,25 @@ test("MCP advertises player resource and produces standalone link without fetchi
 test("rendered browser script parses independently of the Worker bundle",()=>{
  const html=playerHtml(true);const script=html.match(/<script>([\s\S]*)<\/script>/)[1];
  assert.doesNotThrow(()=>new Function(script));
+});
+
+test("global catalog reads only metadata and respects country/language/genre without a default station",async()=>{
+ const requested=[];
+ const fixture=[{stationuuid:"fr1",name:"French fixture",country:"France",language:"French",tags:"jazz",codec:"MP3",bitrate:128,url_resolved:"https://example.org/a.wav"},{stationuuid:"jp1",name:"Japanese fixture",country:"Japan",language:"Japanese",tags:"jazz",codec:"AAC",bitrate:96,url_resolved:"https://example.com/b.wav"}];
+ const fetchMock=async url=>{requested.push(new URL(url));return Response.json(fixture);};
+ const result=await handleCatalogRequest(new Request("https://example.net/catalog?country=Japan&language=Japanese&tag=jazz&limit=2"),fetchMock);
+ assert.equal(result.status,200);
+ const data=await result.json();assert.equal(data.count,2);assert.equal(requested.length,1);
+ assert.equal(requested[0].searchParams.get("country"),"Japan");assert.equal(requested[0].searchParams.get("language"),"Japanese");assert.equal(requested[0].searchParams.get("tag"),"jazz");
+ assert.equal(new URL(data.stations[1].playerUrl).pathname,"/player");
+ const invalid=await handleCatalogRequest(new Request("https://example.net/catalog?url=https://evil.example"),fetchMock);assert.equal(invalid.status,400);
+ assert.equal((await handleCatalogRequest(new Request("https://example.net/catalog?limit=999"),fetchMock)).status,400);
+ assert.equal(requested.length,1);
+ const rpc=async(name,args)=>await (await handleMcpRequest(new Request("https://example.net/mcp",{method:"POST",headers:{"Content-Type":"application/json","Accept":"application/json, text/event-stream"},body:JSON.stringify({jsonrpc:"2.0",id:1,method:"tools/call",params:{name,arguments:args}})}),fetchMock)).json();
+ const play=(await rpc("radio_play",{})).result.structuredContent;
+ assert.equal(play.status,"choose_station");assert.equal(play.selectedStation,null);assert.equal(play.playerUrl,"https://example.net/player");
+ assert.equal(requested.length,1,"opening picker must not fetch audio or catalog automatically");
+ const search=(await rpc("radio_search",{country:"Japan"})).result.structuredContent;
+ assert.equal(search.count,2);assert.equal(search.playerUrl,"https://example.net/player");
+ assert.equal(new URL(search.stations[1].playerUrl).pathname,"/player");
 });

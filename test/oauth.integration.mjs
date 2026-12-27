@@ -167,3 +167,10 @@ test('concurrent consent submissions are atomically single-use',async()=>{
   assert.deepEqual(attempts.map(r=>r.status).sort((a,b)=>a-b),[302,400,400]);
   for(const r of attempts.filter(r=>r.status===400))assert.match(await r.text(),/AUTH-POST-TRANSACTION/);
 });
+
+test('standalone player exposes the world catalog form and rejects invalid catalog requests',async()=>{
+ const player=await request('/player');assert.equal(player.status,200);assert.match(await player.text(),/id="searchForm"/);
+ assert.match(player.headers.get('content-security-policy'),/connect-src 'self'/);
+ assert.equal((await request('/catalog?limit=999')).status,400);
+ assert.equal((await request('/catalog',{method:'POST'})).status,405);
+});
