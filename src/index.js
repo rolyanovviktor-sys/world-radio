@@ -876,7 +876,7 @@ function negotiateProtocolVersion(requestedVersion, fallbackVersion = DEFAULT_PR
   return requestedVersion;
 }
 
-export async function handleMcpRequest(request, fetchFn = fetch, timeoutMs = UPSTREAM_TIMEOUT_MS, env = {}, {publicAlice = false} = {}) {
+export async function handleMcpRequest(request, fetchFn = fetch, timeoutMs = UPSTREAM_TIMEOUT_MS, env = {}, {publicAlice = false, publicRadio = false} = {}) {
   const effectiveMaxBodyBytes = parsePositiveIntEnv(env.MAX_BODY_BYTES, MAX_BODY_BYTES);
   const effectiveMaxUpstreamBytes = parsePositiveIntEnv(env.MAX_UPSTREAM_RESPONSE_BYTES, MAX_UPSTREAM_RESPONSE_BYTES);
   const effectiveDefaultVersion =
@@ -909,7 +909,7 @@ export async function handleMcpRequest(request, fetchFn = fetch, timeoutMs = UPS
     );
   }
 
-  const rl = checkRateLimit(request, env, Date.now(), publicAlice ? "alice:" : "");
+  const rl = checkRateLimit(request, env, Date.now(), publicAlice ? "alice:" : publicRadio ? "radio-public:" : "");
   if (!rl.allowed) {
     return new Response(
       JSON.stringify({
@@ -944,7 +944,7 @@ export async function handleMcpRequest(request, fetchFn = fetch, timeoutMs = UPS
     );
   }
 
-  if (url.pathname !== (publicAlice ? "/alice/mcp" : "/mcp")) {
+  if (url.pathname !== (publicAlice ? "/alice/mcp" : publicRadio ? "/radio/mcp" : "/mcp")) {
     return new Response(
       JSON.stringify({ error: "Not Found. Use /mcp for Streamable HTTP MCP." }),
       { status: 404, headers: { "Content-Type": "application/json; charset=utf-8", ...corsHeaders() } }
@@ -1071,7 +1071,7 @@ export async function handleMcpRequest(request, fetchFn = fetch, timeoutMs = UPS
         tools: {}, ...(publicAlice ? {} : {resources: {}})
       },
       serverInfo: {
-        name: publicAlice ? "world-radio-alice" : "world-radio-mcp",
+        name: publicAlice ? "world-radio-alice" : publicRadio ? "world-radio-public" : "world-radio-mcp",
         version: "0.5.1"
       }
     });

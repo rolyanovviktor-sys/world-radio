@@ -27,3 +27,13 @@ test("web command uses only metadata and rejects malformed/cross-origin requests
  assert.equal((await handlePublicRadio(req({request:"рок"}),{},async()=>Response.json([]))).status,200);
  const empty=await handlePublicRadio(req({request:"рок"}),{},async()=>Response.json([]));assert.equal((await empty.json()).status,"no_matching_https_station");
 });
+
+test("public ChatGPT endpoint registers MCP widget without authorizing the protected route",async()=>{
+ const rpc=(method,params)=>handlePublicRadio(new Request(base+"/radio/mcp",{method:"POST",headers:{Origin:"https://chatgpt.com","Content-Type":"application/json","cf-connecting-ip":"public-chatgpt"},body:JSON.stringify({jsonrpc:"2.0",id:2,method,params})}),{MCP_AUTH_TOKEN:"secret"},upstream);
+ const hello=await rpc("initialize",{protocolVersion:"2025-03-26"});
+ assert.equal(hello.status,200);assert.equal((await hello.json()).result.serverInfo.name,"world-radio-public");
+ const result=await (await rpc("tools/list",{})).json();assert.ok(result.result.tools.find(t=>t.name==="radio_play")._meta.ui.resourceUri);
+ assert.equal(await handlePublicRadio(new Request(base+"/mcp")),null);
+ const chosen=(await (await rpc("tools/call",{name:"radio_play",arguments:{request:"рок радио"}})).json()).result.structuredContent;
+ assert.equal(chosen.stationName,"Rock test station");assert.equal(chosen.playbackStarted,false);
+});

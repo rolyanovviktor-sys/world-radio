@@ -35,6 +35,9 @@ export async function handlePublicRadio(request,env={},fetchFn=fetch){
      RATE_LIMIT_MAX_REQUESTS:"40",RATE_LIMIT_WINDOW_MS:"60000",MAX_BODY_BYTES:"32768"
    },{publicAlice:true});
  }
+ if(path==="/radio/mcp"){
+   return handleMcpRequest(request,fetchFn,4000,{ALLOWED_ORIGINS:[url.origin,"https://chatgpt.com","https://chat.openai.com"].join(","),RATE_LIMIT_MAX_REQUESTS:"40",RATE_LIMIT_WINDOW_MS:"60000",MAX_BODY_BYTES:"32768"},{publicRadio:true});
+ }
  if(path==="/catalog")return handleCatalogRequest(request,fetchFn,env);
  if(path==="/radio-command")return handleRadioCommand(request,fetchFn,env);
  if(path==="/player"&&request.method==="GET")return new Response(playerHtml(false),{headers:{...headers,'Content-Type':'text/html; charset=utf-8','Content-Security-Policy':"default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; media-src https:; frame-ancestors 'none'; base-uri 'none'"}});
