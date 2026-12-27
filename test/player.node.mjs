@@ -52,3 +52,9 @@ test("global catalog reads only metadata and respects country/language/genre wit
  assert.equal(search.count,2);assert.equal(search.playerUrl,"https://example.net/player");
  assert.equal(new URL(search.stations[1].playerUrl).pathname,"/player");
 });
+
+ test("catalog supports ISO country selection without station name",async()=>{
+ const requested=[];
+ const response=await handleCatalogRequest(new Request("https://example.net/catalog?country=JP&limit=3",{headers:{"cf-connecting-ip":"iso-country-test"}}),async url=>{requested.push(new URL(url));return Response.json([{name:"Fixture",country:"Japan",url_resolved:"https://example.org/fixture"}]);});
+ assert.equal(response.status,200);assert.equal(requested[0].searchParams.get("countrycode"),"JP");assert.equal(requested[0].searchParams.has("name"),false);assert.equal((await response.json()).stations[0].country,"Japan");
+});

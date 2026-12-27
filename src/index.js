@@ -103,7 +103,7 @@ const TOOLS = [
       type: "object",
       properties: {
         query: { type: "string", maxLength: 120, description: "Station name or search term" },
-        country: { type: "string", maxLength: 80, description: "Country name, e.g. Germany" },
+        country: { type: "string", maxLength: 80, description: "Country name or ISO two-letter code, e.g. Germany or DE; omit for all countries" },
         language: { type: "string", maxLength: 80, description: "Language name, e.g. English" },
         tag: { type: "string", maxLength: 80, description: "Genre or tag, e.g. jazz" },
         limit: { type: "integer", minimum: 1, maximum: 25, default: 10 }
@@ -713,7 +713,11 @@ export async function searchRadioBrowser(
       url.searchParams.set("order", "clickcount");
       url.searchParams.set("reverse", "true");
       if (validArgs.query) url.searchParams.set("name", validArgs.query);
-      if (validArgs.country) url.searchParams.set("country", validArgs.country);
+      if (validArgs.country) {
+        const country=validArgs.country;
+        if (/^[A-Z]{2}$/.test(country)) url.searchParams.set("countrycode",country);
+        else url.searchParams.set("country",country);
+      }
       if (validArgs.language) url.searchParams.set("language", validArgs.language);
       if (validArgs.tag) url.searchParams.set("tag", validArgs.tag);
 
