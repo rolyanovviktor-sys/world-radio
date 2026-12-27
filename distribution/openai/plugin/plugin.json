@@ -1,0 +1,37 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "world-radio-mcp",
+  "version": "0.5.2",
+  "description": "Find worldwide radio stations by genre, country, language or name and open their browser player.",
+  "author": {
+    "name": "Viktor"
+  },
+  "homepage": "https://world-radio-mcp.rolyanov-viktor.workers.dev/player",
+  "repository": "https://github.com/rolyanovviktor-sys/world-radio",
+  "license": "MIT",
+  "keywords": [
+    "radio",
+    "internet-radio",
+    "world-radio"
+  ],
+  "extensions": {
+    "com.openai": {
+      "interface": {
+        "displayName": "World Radio MCP",
+        "shortDescription": "Find internet radio stations worldwide.",
+        "longDescription": "Search public radio station metadata by genre, country, language or station name. Select a station and open the World Radio player. The server does not start audio on external devices; playback is controlled by the listener in the player.",
+        "developerName": "Viktor",
+        "category": "Other",
+        "capabilities": [
+          "Read"
+        ],
+        "websiteURL": "https://world-radio-mcp.rolyanov-viktor.workers.dev/player",
+        "defaultPrompt": [
+          "Find a rock radio station",
+          "Find jazz radio stations in France",
+          "Find a Japanese-language radio station"
+        ]
+      }
+    }
+  }
+}

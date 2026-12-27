@@ -1,0 +1,56 @@
+name: World Radio directory package
+on:
+  push:
+    branches:
+      - release/world-radio-mcp-directory
+    paths:
+      - 'distribution/openai/**'
+      - '.github/workflows/directory-package.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Validate manifest and live anonymous MCP
+        run: |
+          python3 - <<'PY'
+          import json, pathlib, urllib.request, zipfile
+          root = pathlib.Path('distribution/openai/plugin')
+          manifest = json.loads((root/'plugin.json').read_text())
+          config = json.loads((root/'mcp.json').read_text())
+          assert manifest['extensions']['com.openai']['interface']['displayName'] == 'World Radio MCP'
+          server = config['mcpServers']['world-radio-mcp']
+          assert server['extensions']['com.openai']['auth']['type'] == 'none'
+          assert server['type'] == 'streamable-http'
+          assert 'headers' not in server
+          def rpc(method,params):
+              req=urllib.request.Request(server['url'],data=json.dumps({'jsonrpc':'2.0','id':1,'method':method,'params':params}).encode(),headers={'Content-Type':'application/json','Accept':'application/json, text/event-stream'})
+              with urllib.request.urlopen(req,timeout=20) as res:
+                  assert res.status==200 and res.headers.get('WWW-Authenticate') is None
+                  return json.load(res)['result']
+          hello=rpc('initialize',{'protocolVersion':'2025-11-25'})
+          assert hello['serverInfo']['version']=='0.5.2'
+          tools=rpc('tools/list',{})['tools']
+          assert len(tools)==5
+          assert all(t['annotations']['readOnlyHint'] and t['_meta']['securitySchemes']==[{'type':'noauth'}] for t in tools)
+          pathlib.Path('dist').mkdir(exist_ok=True)
+          archive=pathlib.Path('dist/World-Radio-MCP-0.5.2.zip')
+          with zipfile.ZipFile(archive,'w',zipfile.ZIP_DEFLATED) as z:
+              for path in sorted(root.rglob('*')):
+                  if path.is_file(): z.write(path,path.relative_to(root))
+          with zipfile.ZipFile(archive) as z:
+              assert z.testzip() is None
+              assert {'plugin.json','mcp.json','skills/world-radio/SKILL.md'} == set(z.namelist())
+          print('Validated ZIP contents and public initialize/tools/list without credentials')
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: World-Radio-MCP-0.5.2
+          path: dist/World-Radio-MCP-0.5.2.zip
+          if-no-files-found: error
+          retention-days: 30
